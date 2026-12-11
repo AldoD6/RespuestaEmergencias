@@ -1,0 +1,33 @@
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px system-ui, sans-serif; color: #111827; background: #f3f4f6; }
+.app { display: flex; flex-direction: column; height: 100dvh; }
+header { background: #b91c1c; color: #fff; padding: 8px 12px; }
+header h1 { margin: 0 0 4px; font-size: 1.1rem; }
+.numbers { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: .85rem; }
+.numbers a { color: #fff; }
+.banner { background: #fef3c7; color: #78350f; padding: 4px 8px; margin-top: 6px; border-radius: 4px; font-size: .85rem; }
+main { flex: 1; overflow-y: auto; position: relative; }
+nav { display: flex; background: #fff; border-top: 1px solid #d1d5db; }
+nav button { flex: 1; padding: 14px 4px; border: 0; background: none; font-size: .9rem; }
+nav button.on { font-weight: 700; border-top: 3px solid #b91c1c; }
+nav button.sos { color: #b91c1c; font-weight: 700; }
+.map { height: calc(100% - 32px); min-height: 300px; }
+.map.small { height: 260px; margin: 8px 0; }
+.legend { display: flex; gap: 12px; flex-wrap: wrap; padding: 6px 12px; font-size: .8rem; background: #fff; }
+.panel { padding: 12px; max-width: 720px; margin: 0 auto; }
+.panel label { display: block; margin-bottom: 10px; font-size: .9rem; }
+input, select, textarea { display: block; width: 100%; padding: 10px; margin: 4px 0 8px; border: 1px solid #9ca3af; border-radius: 6px; font: inherit; }
+textarea { min-height: 70px; }
+button { padding: 10px 14px; border: 1px solid #9ca3af; border-radius: 6px; background: #fff; font: inherit; }
+button.primary { background: #b91c1c; color: #fff; border-color: #b91c1c; width: 100%; margin-top: 8px; }
+button:disabled { opacity: .6; }
+article { background: #fff; padding: 10px; border-radius: 8px; margin-bottom: 8px; border-left: 4px solid #d1d5db; }
+article.urg3 { border-left-color: #b91c1c; }
+article.urg2 { border-left-color: #ea580c; }
+article.urg1 { border-left-color: #ca8a04; }
+article.rumor { border-left-color: #6b21a8; }
+article h3 { margin: 4px 0; font-size: 1rem; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.row > * { flex: 1; min-width: 100px; }
+.warn { background: #fee2e2; padding: 8px; border-radius: 6px; }
+.muted { color: #6b7280; }
