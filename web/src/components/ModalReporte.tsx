@@ -176,16 +176,13 @@ export function ModalReporte({ distritoInicial, enLinea, onCerrar, onRegistrado 
       tipoInfraestructura: tipo,
       distrito,
       descripcion: descripcion.trim(),
-      latitud: latNum,
-      longitud: lonNum,
-      direccionReferencia: '', // Legacy field
-      fotoBase64: foto?.dataUrl.split(',')[1] || '',
-      mimeType: foto?.dataUrl.match(/^data:([^;]+);base64,/)?.[1] || 'image/jpeg',
-      reportadoPor: 'Anónimo', // Legacy field
+      gpsLat: latNum,
+      gpsLon: lonNum,
+      direccionReferencia: '',
+      fotoUrl: foto?.dataUrl || '',
+      reportadoPor: 'Anónimo',
       dniReportante: dniLimpio,
-      gpsLat: latNum, // Legacy compatibility
-      gpsLon: lonNum, // Legacy compatibility
-      ...(foto ? { fotoUrl: foto.dataUrl } : {}),
+      nombreReportante: 'Anónimo',
       ...(analisis ? { triajeDiagnostico: analisis } : {}),
     };
 

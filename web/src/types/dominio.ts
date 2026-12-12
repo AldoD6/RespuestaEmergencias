@@ -205,6 +205,21 @@ export interface AnalisisTriaje {
   modoAnalisis: ModoAnalisis;
 }
 
+/** Triaje sin tipoInfraestructura (ya viene en la raíz del reporte). */
+export interface TriajeDiagnostico {
+  severidad: number | null;
+  tituloSugerido: string | null;
+  diagnosticoTecnico: string | null;
+  riesgoColapso?: RiesgoColapso | null;
+  maquinariaSugerida?: string[] | null;
+  materialesSugeridos?: string[] | null;
+  costoEstimadoSoles?: number | null;
+  cuadrillasRequeridas?: number | null;
+  poblacionAfectadaEstimada?: number | null;
+  confianza?: number | null;
+  modoAnalisis?: ModoAnalisis;
+}
+
 // ───────── POST /api/incidentes (offline-first) ─────────
 
 export interface NuevoReporte {
@@ -213,22 +228,17 @@ export interface NuevoReporte {
   tipoInfraestructura: TipoIncidente;
   distrito: string;
   descripcion: string;
-  latitud: number;
-  longitud: number;
+  gpsLat: number;
+  gpsLon: number;
   direccionReferencia: string;
-  fotoBase64: string;
-  mimeType: string;
+  fotoUrl: string;
   reportadoPor: string;
   /** DNI del reportante (8 dígitos, cadena numérica). Protegido server-side. */
   dniReportante?: string;
   /** Nombre completo del reportante (verificado por API o ingresado manualmente). */
   nombreReportante?: string;
-  /** Legacy fields for compatibility */
-  gpsLat?: number;
-  gpsLon?: number;
-  fotoUrl?: string;
   /** Presente solo si el análisis se hizo con conexión; si falta, lo hace el servidor. */
-  triajeDiagnostico?: AnalisisTriaje;
+  triajeDiagnostico?: TriajeDiagnostico;
 }
 
 export interface RespuestaCrearIncidente {

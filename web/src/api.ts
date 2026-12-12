@@ -133,8 +133,9 @@ async function solicitar<T>(ruta: string, opciones: OpcionesSolicitud = {}): Pro
   }
 
   if (!res.ok) {
-    const datos = (await res.json().catch(() => ({}))) as { error?: string; details?: unknown };
-    throw new ApiError(res.status, datos.error ?? 'Error de red', datos.details);
+    const datos = (await res.json().catch(() => ({}))) as { error?: string; detalles?: unknown; details?: unknown };
+    const detalles = datos.detalles || datos.details;
+    throw new ApiError(res.status, datos.error ?? 'Error de red', detalles);
   }
   return (res.status === 204 ? undefined : await res.json()) as T;
 }

@@ -362,15 +362,14 @@ export function PortalReportante() {
         tipoInfraestructura: reporte.tipoInfraestructura,
         distrito: reporte.distrito,
         descripcion: reporte.descripcion || reporte.analisis?.diagnosticoTecnico || '',
-        latitud: reporte.gpsLat || 0,
-        longitud: reporte.gpsLon || 0,
-        direccionReferencia: reporte.puntoReferencia,
-        fotoBase64: reporte.foto.split(',')[1],
-        mimeType: reporte.foto.match(/^data:([^;]+);base64,/)?.[1] || 'image/jpeg',
+        gpsLat: reporte.gpsLat || 0,
+        gpsLon: reporte.gpsLon || 0,
+        direccionReferencia: reporte.puntoReferencia || '',
+        fotoUrl: reporte.foto,
         reportadoPor: identificacion.nombreCompleto || nombreManual || 'Anónimo',
         dniReportante: identificacion.dni,
         nombreReportante: identificacion.nombreCompleto || nombreManual,
-        // Incluir triaje completo si está disponible (sin tipoInfraestructura que ya está en el reporte)
+        // Incluir triaje completo si está disponible
         triajeDiagnostico: reporte.analisis ? {
           severidad: reporte.analisis.severidad,
           tituloSugerido: reporte.analisis.tituloSugerido,
@@ -383,8 +382,6 @@ export function PortalReportante() {
           riesgoColapso: reporte.analisis.riesgoColapso,
           confianza: reporte.analisis.confianza,
           modoAnalisis: reporte.analisis.modoAnalisis,
-          tipoInfraestructura: reporte.tipoInfraestructura || null,
-          esInfraestructuraValida: true,
         } : undefined,
       };
 
@@ -399,7 +396,19 @@ export function PortalReportante() {
       }
     } catch (error: any) {
       console.error('Error enviando reporte:', error);
-      alert('Error al enviar el reporte: ' + (error?.message || 'Error desconocido'));
+      
+      // Mostrar detalles de validación si están disponibles
+      let mensajeError = error?.message || 'Error desconocido';
+      if (error?.detalles && Array.isArray(error.detalles)) {
+        const detalles = error.detalles
+          .map((d: any) => `${d.campo}: ${d.problema}`)
+          .join('\n');
+        mensajeError = `Validación fallida:\n${detalles}`;
+      } else if (error?.detalles && typeof error.detalles === 'object') {
+        mensajeError = JSON.stringify(error.detalles, null, 2);
+      }
+      
+      alert('Error al enviar el reporte:\n\n' + mensajeError);
     } finally {
       setEnviandoReporte(false);
     }

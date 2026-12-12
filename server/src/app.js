@@ -75,29 +75,29 @@ const fotoUrlSchema = z
 const reporteSchema = z.object({
   clientId: z.string().optional(),
   tipoInfraestructura: z.enum(TIPOS_INCIDENTE),
-  gpsLat: z.number().min(-90).max(90).optional(),
-  gpsLon: z.number().min(-180).max(180).optional(),
-  latitud: z.number().min(-90).max(90).optional(),
-  longitud: z.number().min(-180).max(180).optional(),
+  gpsLat: z.coerce.number().min(-90).max(90).optional(),
+  gpsLon: z.coerce.number().min(-180).max(180).optional(),
+  latitud: z.coerce.number().min(-90).max(90).optional(),
+  longitud: z.coerce.number().min(-180).max(180).optional(),
   fotoUrl: fotoUrlSchema.optional(),
   fotoBase64: z.string().max(900_000).optional(),
   mimeType: z.string().default("image/jpeg").optional(),
-  descripcion: z.string().max(1000).optional().default(""),
-  direccionReferencia: z.string().max(500).optional().default(""),
-  distrito: z.string().min(1).max(60).optional().default("Lambayeque"),
+  descripcion: z.string().max(1000).nullish().default(""),
+  direccionReferencia: z.string().max(500).nullish().default(""),
+  distrito: z.string().min(1).max(60).default("Lambayeque"),
   dniReportante: z.string().optional(),
   nombreReportante: z.string().max(200).optional(),
   reportadoPor: z.string().max(200).optional(),
   triajeDiagnostico: z
     .object({
-      severidad: z.number().min(1).max(5),
+      severidad: z.coerce.number().min(1).max(5),
       tituloSugerido: z.string().max(200),
       diagnosticoTecnico: z.string().max(2000),
       maquinariaSugerida: z.array(z.string()).max(20),
       materialesSugeridos: z.array(z.string()).max(20),
-      costoEstimadoSoles: z.number().min(0),
-      cuadrillasRequeridas: z.number().min(1).max(3),
-      poblacionAfectadaEstimada: z.number().min(0),
+      costoEstimadoSoles: z.coerce.number().min(0),
+      cuadrillasRequeridas: z.coerce.number().min(1).max(3),
+      poblacionAfectadaEstimada: z.coerce.number().min(0),
       riesgoColapso: z.string().optional(),
       confianza: z.number().optional(),
       modoAnalisis: z.string().optional()
@@ -406,7 +406,16 @@ export function createApp() {
     wrap(async (req, res) => {
       const parsed = reporteSchema.safeParse(req.body);
       if (!parsed.success) {
-        return res.status(400).json({ error: "Datos inválidos", details: parsed.error.issues });
+        const detallesLegibles = parsed.error.issues.map(issue => ({
+          campo: issue.path.join('.') || 'raíz',
+          problema: issue.message,
+          valor: req.body[issue.path[0]]
+        }));
+        console.warn(`[POST /api/incidentes] Validación fallida:`, JSON.stringify(detallesLegibles));
+        return res.status(400).json({ 
+          error: "Datos inválidos", 
+          detalles: detallesLegibles 
+        });
       }
       let datos = parsed.data;
 
