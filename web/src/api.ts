@@ -25,23 +25,57 @@ const CLAVE_TOKEN = 'ia_token';
 const CLAVE_USUARIO = 'ia_usuario';
 export const EVENTO_SESION_VENCIDA = 'sesion:vencida';
 
-export const obtenerToken = () => localStorage.getItem(CLAVE_TOKEN);
+// Usar sessionStorage para coordinadores (más seguro, se limpia al cerrar navegador)
+export const obtenerToken = () => {
+  // Primero intentar sessionStorage (más seguro)
+  let token = sessionStorage.getItem(CLAVE_TOKEN);
+  if (token) return token;
+  
+  // Fallback a localStorage por compatibilidad
+  token = localStorage.getItem(CLAVE_TOKEN);
+  if (token) {
+    // Migrar a sessionStorage
+    sessionStorage.setItem(CLAVE_TOKEN, token);
+    localStorage.removeItem(CLAVE_TOKEN);
+  }
+  return token;
+};
 
 export function obtenerUsuarioGuardado(): Usuario | null {
   try {
-    const crudo = localStorage.getItem(CLAVE_USUARIO);
-    return crudo ? (JSON.parse(crudo) as Usuario) : null;
+    // Primero intentar sessionStorage
+    let crudo = sessionStorage.getItem(CLAVE_USUARIO);
+    if (crudo) return JSON.parse(crudo) as Usuario;
+    
+    // Fallback a localStorage
+    crudo = localStorage.getItem(CLAVE_USUARIO);
+    if (crudo) {
+      const usuario = JSON.parse(crudo) as Usuario;
+      // Migrar a sessionStorage
+      sessionStorage.setItem(CLAVE_USUARIO, crudo);
+      localStorage.removeItem(CLAVE_USUARIO);
+      return usuario;
+    }
+    
+    return null;
   } catch {
     return null;
   }
 }
 
 export function guardarSesion(token: string, usuario: Usuario) {
-  localStorage.setItem(CLAVE_TOKEN, token);
-  localStorage.setItem(CLAVE_USUARIO, JSON.stringify(usuario));
+  // Guardar en sessionStorage (más seguro)
+  sessionStorage.setItem(CLAVE_TOKEN, token);
+  sessionStorage.setItem(CLAVE_USUARIO, JSON.stringify(usuario));
+  
+  // Limpiar localStorage por seguridad
+  localStorage.removeItem(CLAVE_TOKEN);
+  localStorage.removeItem(CLAVE_USUARIO);
 }
 
 export function cerrarSesion() {
+  sessionStorage.removeItem(CLAVE_TOKEN);
+  sessionStorage.removeItem(CLAVE_USUARIO);
   localStorage.removeItem(CLAVE_TOKEN);
   localStorage.removeItem(CLAVE_USUARIO);
 }

@@ -2,7 +2,7 @@
 // Mapa + Triaje + Simulador (ruta /coordinador)
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
-import { ListChecks, Map as IconoMapa } from 'lucide-react';
+import { ListChecks, Map as IconoMapa, Loader2 } from 'lucide-react';
 import type { FiltroDistrito } from '../types/dominio';
 import { GROSOR_TRAZO } from '../lib/iconos';
 import { useConexion } from '../hooks/useConexion';
@@ -28,6 +28,44 @@ export function CentroOperaciones() {
   const { recargar } = datos;
   const conexion = useConexion(useCallback(() => void recargar(), [recargar]));
 
+  const [validandoToken, setValidandoToken] = useState(true);
+
+  // Validar token al cargar
+  useEffect(() => {
+    if (!sesion.usuario) {
+      // Sin usuario: redirigir a login
+      setValidandoToken(false);
+      return;
+    }
+    setValidandoToken(false);
+  }, [sesion.usuario]);
+
+  // Si no hay usuario o está validando, mostrar login
+  if (validandoToken || !sesion.usuario || !sesion.esCoordinador) {
+    return (
+      <div className="min-h-screen bg-lienzo flex items-center justify-center px-4">
+        <div className="max-w-md w-full">
+          <div className="bg-superficie border border-borde rounded-lg p-8 text-center">
+            <h1 className="text-2xl font-semibold text-tinta mb-2">Centro de Operaciones</h1>
+            <p className="text-tinta-secundaria mb-6">Acceso Institucional - Coordinadores Municipales</p>
+
+            {validandoToken && (
+              <div className="flex items-center justify-center gap-2 py-4">
+                <Loader2 className="animate-spin text-azul-acero" size={20} />
+                <span className="text-sm text-tinta-secundaria">Validando acceso...</span>
+              </div>
+            )}
+
+            {!validandoToken && !sesion.usuario && (
+              <ModalLogin onEntrar={sesion.entrar} onCerrar={() => {}} />
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Si hay usuario y es coordinador, mostrar centro
   const [distrito, setDistrito] = useState<FiltroDistrito>('Todos');
   const [pestana, setPestana] = useState<Pestana>('triaje');
   const [vistaMovil, setVistaMovil] = useState<VistaMovil>('mapa');

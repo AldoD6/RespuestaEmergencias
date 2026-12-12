@@ -1,11 +1,19 @@
 // Portal del Reportante - Ciudadano en campo
-// Diseño limpio Civic-Tech, 100% responsivo, flujo guiado en 2 pasos
+// Diseño limpio Civic-Tech, 100% responsivo, flujo optimizado
 
 import { useState, useEffect, useCallback } from 'react';
 import { Camera, MapPin, ChevronRight, CheckCircle2, AlertCircle, Loader2, User, AlertTriangle } from 'lucide-react';
 import { consultarDni, analizarImagen, type MiReporte, obtenerMisReportes } from '../api';
 import { DISTRITOS, type Distrito, type TipoIncidente, type AnalisisTriaje } from '../types/dominio';
 import { GROSOR_TRAZO } from '../lib/iconos';
+
+const CLAVE_STORAGE_CIUDADANO = 'infraalerta_ciudadano_v1';
+
+interface CiudadanoGuardado {
+  dni: string;
+  nombreCompleto: string | null;
+  fuente: 'API_RENIEC' | 'CACHE_BD' | 'VERIFICACION_MANUAL';
+}
 
 interface DatosIdentificacion {
   dni: string;
@@ -19,7 +27,7 @@ interface DatosIdentificacion {
 }
 
 interface DatosReporte {
-  foto: string | null; // Data URL
+  foto: string | null;
   fotoFile: File | null;
   analisis: AnalisisTriaje | null;
   tipoInfraestructura: TipoIncidente | null;
@@ -31,14 +39,19 @@ interface DatosReporte {
 }
 
 type PasoActivo = 'identificacion' | 'reporte' | 'confirmacion';
+type VistaActual = 'formulario' | 'mis-reportes';
 
 export function PortalReportante() {
-  const [pasoActivo, setPasoActivo] = useState<PasoActivo>('identificacion');
   const [identificacion, setIdentificacion] = useState<DatosIdentificacion | null>(null);
   const [dniInput, setDniInput] = useState('');
   const [nombreManual, setNombreManual] = useState('');
   const [cargandoDni, setCargandoDni] = useState(false);
+  const [cargandoCuotaFondo, setCargandoCuotaFondo] = useState(false);
   const [errorDni, setErrorDni] = useState<string | null>(null);
+  
+  const [pasoActivo, setPasoActivo] = useState<PasoActivo>('identificacion');
+  const [vistaActual, setVistaActual] = useState<VistaActual>('formulario');
+  const [codigoExpedienteCreado, setCodigoExpedienteCreado] = useState<string | null>(null);
   
   const [reporte, setReporte] = useState<DatosReporte>({
     foto: null,
@@ -54,11 +67,43 @@ export function PortalReportante() {
 
   const [cargandoTriaje, setCargandoTriaje] = useState(false);
   const [misReportes, setMisReportes] = useState<MiReporte[]>([]);
-  const [vistaActual, setVistaActual] = useState<'formulario' | 'mis-reportes'>('formulario');
-  const [codigoExpedienteCreado, setCodigoExpedienteCreado] = useState<string | null>(null);
   const [enviandoReporte, setEnviandoReporte] = useState(false);
 
-  // Validar DNI cuando tiene 8 dígitos
+  // Restaurar DNI desde localStorage al cargar
+  useEffect(() => {
+    try {
+      const guardado = localStorage.getItem(CLAVE_STORAGE_CIUDADANO);
+      if (guardado) {
+        const datos: CiudadanoGuardado = JSON.parse(guardado);
+        setDniInput(datos.dni);
+        
+        // Restaurar identidad inmediatamente
+        setIdentificacion({
+          dni: datos.dni,
+          nombreCompleto: datos.nombreCompleto,
+          fuente: datos.fuente,
+          cuota: { usados24h: 0, limite24h: 4, restantes24h: 4 },
+        });
+
+        // Refresco en segundo plano
+        setCargandoCuotaFondo(true);
+        consultarDni(datos.dni)
+          .then(respuesta => {
+            setIdentificacion({
+              dni: respuesta.dni,
+              nombreCompleto: respuesta.nombreCompleto || datos.nombreCompleto,
+              fuente: respuesta.fuente,
+              cuota: respuesta.cuota,
+            });
+          })
+          .catch(err => console.warn('Error refrescando cuota:', err))
+          .finally(() => setCargandoCuotaFondo(false));
+      }
+    } catch (err) {
+      console.warn('Error restaurando ciudadano:', err);
+    }
+  }, []);
+
   const validarDni = useCallback(async (dni: string) => {
     if (dni.length !== 8 || !/^\d{8}$/.test(dni)) {
       setErrorDni('El DNI debe tener exactamente 8 dígitos numéricos');
@@ -78,16 +123,32 @@ export function PortalReportante() {
         return;
       }
 
-      setIdentificacion({
+      const nuevaIdentificacion = {
         dni: respuesta.dni,
         nombreCompleto: respuesta.nombreCompleto,
         fuente: respuesta.fuente,
         cuota: respuesta.cuota,
-      });
+      };
 
-      // Si necesita verificación manual, habilitar input de nombre
+      setIdentificacion(nuevaIdentificacion);
+
+      // Guardar en localStorage
+      try {
+        const datosGuardar: CiudadanoGuardado = {
+          dni: respuesta.dni,
+          nombreCompleto: respuesta.nombreCompleto,
+          fuente: respuesta.fuente,
+        };
+        localStorage.setItem(CLAVE_STORAGE_CIUDADANO, JSON.stringify(datosGuardar));
+      } catch (err) {
+        console.warn('Error guardando en localStorage:', err);
+      }
+
       if (respuesta.fuente === 'VERIFICACION_MANUAL' && !respuesta.nombreCompleto) {
         setNombreManual('');
+      } else if (respuesta.cuota.restantes24h > 0) {
+        // Desplegar automáticamente al formulario si tiene cuota
+        setPasoActivo('reporte');
       }
 
       setCargandoDni(false);
@@ -97,7 +158,6 @@ export function PortalReportante() {
       if (error?.status === 404) {
         setErrorDni('DNI no encontrado en los registros de RENIEC');
       } else if (error?.status === 0) {
-        // Sin conexión - permitir verificación manual
         setIdentificacion({
           dni,
           nombreCompleto: null,
@@ -113,7 +173,6 @@ export function PortalReportante() {
     }
   }, []);
 
-  // Detectar cuando el DNI tiene 8 dígitos
   useEffect(() => {
     if (dniInput.length === 8 && /^\d{8}$/.test(dniInput) && !identificacion) {
       validarDni(dniInput);
@@ -126,12 +185,28 @@ export function PortalReportante() {
     setNombreManual('');
     setErrorDni(null);
     setPasoActivo('identificacion');
+    setReporte({
+      foto: null,
+      fotoFile: null,
+      analisis: null,
+      tipoInfraestructura: null,
+      gpsLat: null,
+      gpsLon: null,
+      distrito: 'Lambayeque',
+      puntoReferencia: '',
+      descripcion: '',
+    });
+    
+    try {
+      localStorage.removeItem(CLAVE_STORAGE_CIUDADANO);
+    } catch (err) {
+      console.warn('Error limpiando localStorage:', err);
+    }
   };
 
-  const avanzarAPaso2 = () => {
+  const continuarAlFormulario = () => {
     if (!identificacion) return;
     
-    // Si requiere verificación manual y no hay nombre, validar
     if (identificacion.fuente === 'VERIFICACION_MANUAL' && !identificacion.nombreCompleto && !nombreManual.trim()) {
       setErrorDni('Por favor ingresa tu nombre completo');
       return;
@@ -144,13 +219,11 @@ export function PortalReportante() {
     const archivo = e.target.files?.[0];
     if (!archivo) return;
 
-    // Validar tipo de archivo
     if (!archivo.type.startsWith('image/')) {
       alert('Por favor selecciona una imagen válida');
       return;
     }
 
-    // Leer archivo y crear data URL
     const reader = new FileReader();
     reader.onload = async (evento) => {
       const dataUrl = evento.target?.result as string;
@@ -161,7 +234,6 @@ export function PortalReportante() {
         fotoFile: archivo,
       }));
 
-      // Llamar a triaje automáticamente
       if (identificacion) {
         await analizarFoto(dataUrl, identificacion.dni);
       }
@@ -171,7 +243,6 @@ export function PortalReportante() {
   };
 
   const analizarFoto = async (dataUrl: string, dni: string) => {
-    // Extraer base64 sin prefijo
     const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
     if (!match) {
       alert('Error al procesar la imagen');
@@ -192,7 +263,6 @@ export function PortalReportante() {
         dniReportante: dni,
       });
 
-      // Verificar si la imagen fue rechazada
       if (analisis.esInfraestructuraValida === false) {
         alert(analisis.motivoRechazo || 'La imagen no corresponde a infraestructura dañada. Por favor toma otra foto.');
         setReporte(prev => ({
@@ -270,7 +340,6 @@ export function PortalReportante() {
     setEnviandoReporte(true);
 
     try {
-      // Importar enviarReporte desde outbox
       const { enviarReporte } = await import('../outbox');
 
       const nuevoReporte = {
@@ -281,7 +350,7 @@ export function PortalReportante() {
         latitud: reporte.gpsLat || 0,
         longitud: reporte.gpsLon || 0,
         direccionReferencia: reporte.puntoReferencia,
-        fotoBase64: reporte.foto.split(',')[1], // Remover prefijo data:image
+        fotoBase64: reporte.foto.split(',')[1],
         mimeType: reporte.foto.match(/^data:([^;]+);base64,/)?.[1] || 'image/jpeg',
         reportadoPor: identificacion.nombreCompleto || nombreManual || 'Anónimo',
         dniReportante: identificacion.dni,
@@ -294,7 +363,6 @@ export function PortalReportante() {
         setCodigoExpedienteCreado(resultado.respuesta.codigoExpediente);
         setPasoActivo('confirmacion');
       } else {
-        // En cola
         alert('Reporte guardado sin conexión. Se enviará automáticamente cuando vuelva la red.');
         limpiarFormulario();
       }
@@ -310,7 +378,6 @@ export function PortalReportante() {
   if (pasoActivo === 'identificacion') {
     return (
       <div className="min-h-screen bg-lienzo">
-        {/* Barra superior con botón Mis Reportes */}
         <div className="bg-superficie border-b border-borde px-4 py-3">
           <div className="max-w-6xl mx-auto flex items-center justify-between">
             <div>
@@ -318,140 +385,142 @@ export function PortalReportante() {
               <p className="text-xs text-tinta-secundaria">InfraAlerta SysInfo</p>
             </div>
             
-            <div className="flex items-center gap-3">
-              {identificacion && (
-                <button
-                  onClick={() => setVistaActual('mis-reportes')}
-                  className="px-4 py-2 text-sm border border-borde rounded-md hover:bg-gray-50 transition-colors font-semibold"
-                >
-                  Mis Reportes
-                </button>
-              )}
-              
-              <a
-                href="/coordinador"
-                className="text-sm text-azul-acero hover:text-azul-acero/80 font-semibold"
-              >
-                Acceso Coordinador →
-              </a>
-            </div>
+            <a href="/coordinador" className="text-sm text-azul-acero hover:text-azul-acero/80 font-semibold">
+              Acceso Coordinador →
+            </a>
           </div>
         </div>
 
         <div className="py-8 px-4">
           <div className="max-w-2xl mx-auto">
             <div className="bg-superficie border border-borde rounded-lg p-8">
-            <div className="flex items-center gap-3 mb-6">
-              <User className="text-azul-acero" size={32} strokeWidth={GROSOR_TRAZO} />
-              <h1 className="text-2xl font-semibold text-tinta">Identificación del Reportante</h1>
-            </div>
-
-            <p className="text-tinta-secundaria mb-6">
-              Para registrar un daño en infraestructura, necesitamos verificar tu identidad. 
-              Ingresa tu DNI de 8 dígitos para continuar.
-            </p>
-
-            {/* Input DNI */}
-            <div className="mb-6">
-              <label className="block text-sm font-semibold text-tinta mb-2">
-                DNI Peruano <span className="text-rojo-critico">*</span>
-              </label>
-              <input
-                type="text"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                maxLength={8}
-                value={dniInput}
-                onChange={(e) => {
-                  const valor = e.target.value.replace(/\D/g, '');
-                  setDniInput(valor);
-                  setErrorDni(null);
-                }}
-                disabled={cargandoDni || !!identificacion}
-                className="w-full px-4 py-3 border border-borde rounded-md font-mono text-lg focus:outline-none focus:ring-2 focus:ring-azul-acero disabled:bg-gray-100"
-                placeholder="12345678"
-              />
-              
-              {cargandoDni && (
-                <div className="flex items-center gap-2 mt-2 text-azul-acero">
-                  <Loader2 size={16} className="animate-spin" />
-                  <span className="text-sm">Verificando DNI...</span>
-                </div>
-              )}
-
-              {errorDni && (
-                <div className="flex items-center gap-2 mt-2 text-rojo-critico">
-                  <AlertCircle size={16} />
-                  <span className="text-sm">{errorDni}</span>
-                </div>
-              )}
-            </div>
-
-            {/* Confirmación de identidad */}
-            {identificacion && (
-              <div className="bg-verde-esmeralda/10 border border-verde-esmeralda rounded-lg p-4 mb-6">
-                <div className="flex items-start gap-3">
-                  <CheckCircle2 className="text-verde-esmeralda flex-shrink-0 mt-1" size={20} />
-                  <div className="flex-1">
-                    <p className="font-semibold text-tinta mb-2">DNI Verificado</p>
-                    
-                    {identificacion.nombreCompleto ? (
-                      <>
-                        <p className="text-tinta-secundaria">
-                          <span className="font-semibold">Nombre:</span> {identificacion.nombreCompleto}
-                        </p>
-                        <p className="text-xs text-tinta-secundaria mt-1">
-                          {identificacion.fuente === 'API_RENIEC' && '✓ Identidad verificada (RENIEC)'}
-                          {identificacion.fuente === 'CACHE_BD' && '✓ Identidad verificada (caché)'}
-                        </p>
-                      </>
-                    ) : (
-                      <div className="mt-3">
-                        <label className="block text-sm font-semibold text-tinta mb-2">
-                          Ingresa tu nombre completo <span className="text-rojo-critico">*</span>
-                        </label>
-                        <input
-                          type="text"
-                          value={nombreManual}
-                          onChange={(e) => setNombreManual(e.target.value)}
-                          className="w-full px-3 py-2 border border-borde rounded-md focus:outline-none focus:ring-2 focus:ring-azul-acero"
-                          placeholder="Nombres y Apellidos"
-                        />
-                      </div>
-                    )}
-
-                    <p className="text-sm text-tinta-secundaria mt-2">
-                      <span className="font-semibold">Cuota:</span> {identificacion.cuota.restantes24h} de {identificacion.cuota.limite24h} reportes disponibles hoy
-                    </p>
-
-                    {identificacion.fuente === 'VERIFICACION_MANUAL' && (
-                      <p className="text-xs text-ámbar-medio mt-2 flex items-center gap-1">
-                        <AlertTriangle size={14} strokeWidth={1.5} />
-                        Verificación manual (sin conexión a RENIEC)
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex gap-3 mt-4">
-                  <button
-                    onClick={limpiarFormulario}
-                    className="px-4 py-2 text-sm border border-borde rounded-md hover:bg-gray-50 transition-colors"
-                  >
-                    Cambiar DNI
-                  </button>
-                  
-                  <button
-                    onClick={avanzarAPaso2}
-                    disabled={identificacion.fuente === 'VERIFICACION_MANUAL' && !identificacion.nombreCompleto && !nombreManual.trim()}
-                    className="flex-1 flex items-center justify-center gap-2 px-6 py-3 bg-azul-acero text-white font-semibold rounded-md hover:bg-azul-acero/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    Continuar al Reporte
-                    <ChevronRight size={20} strokeWidth={GROSOR_TRAZO} />
-                  </button>
-                </div>
+              <div className="flex items-center gap-3 mb-6">
+                <User className="text-azul-acero" size={32} strokeWidth={GROSOR_TRAZO} />
+                <h1 className="text-2xl font-semibold text-tinta">Identificación del Reportante</h1>
               </div>
-            )}
+
+              <p className="text-tinta-secundaria mb-6">
+                Para registrar un daño en infraestructura, necesitamos verificar tu identidad. 
+                Ingresa tu DNI de 8 dígitos para continuar.
+              </p>
+
+              <div className="mb-6">
+                <label className="block text-sm font-semibold text-tinta mb-2">
+                  DNI Peruano <span className="text-rojo-critico">*</span>
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  maxLength={8}
+                  value={dniInput}
+                  onChange={(e) => {
+                    const valor = e.target.value.replace(/\D/g, '');
+                    setDniInput(valor);
+                    setErrorDni(null);
+                  }}
+                  disabled={cargandoDni || !!identificacion}
+                  className="w-full px-4 py-3 border border-borde rounded-md font-mono text-lg focus:outline-none focus:ring-2 focus:ring-azul-acero disabled:bg-gray-100"
+                  placeholder="12345678"
+                />
+                
+                {cargandoDni && (
+                  <div className="flex items-center gap-2 mt-2 text-azul-acero">
+                    <Loader2 size={16} className="animate-spin" />
+                    <span className="text-sm">Verificando DNI...</span>
+                  </div>
+                )}
+
+                {errorDni && (
+                  <div className="flex items-center gap-2 mt-2 text-rojo-critico">
+                    <AlertCircle size={16} />
+                    <span className="text-sm">{errorDni}</span>
+                  </div>
+                )}
+              </div>
+
+              {identificacion && (
+                <div className="bg-verde-esmeralda/10 border border-verde-esmeralda rounded-lg p-4">
+                  <div className="flex items-start gap-3 mb-4">
+                    <CheckCircle2 className="text-verde-esmeralda flex-shrink-0 mt-1" size={20} />
+                    <div className="flex-1">
+                      <p className="font-semibold text-tinta">DNI Verificado</p>
+                      
+                      {identificacion.nombreCompleto ? (
+                        <>
+                          <p className="text-sm text-tinta-secundaria mt-1">
+                            {identificacion.nombreCompleto}
+                          </p>
+                          <p className="text-xs text-tinta-secundaria mt-1">
+                            {identificacion.fuente === 'API_RENIEC' && 'Identidad verificada (RENIEC)'}
+                            {identificacion.fuente === 'CACHE_BD' && 'Identidad verificada (caché)'}
+                          </p>
+                        </>
+                      ) : (
+                        <div className="mt-3">
+                          <label className="block text-sm font-semibold text-tinta mb-2">
+                            Ingresa tu nombre completo <span className="text-rojo-critico">*</span>
+                          </label>
+                          <input
+                            type="text"
+                            value={nombreManual}
+                            onChange={(e) => setNombreManual(e.target.value)}
+                            className="w-full px-3 py-2 border border-borde rounded-md focus:outline-none focus:ring-2 focus:ring-azul-acero"
+                            placeholder="Nombres y Apellidos"
+                          />
+                        </div>
+                      )}
+
+                      <p className="text-xs text-tinta-secundaria mt-2 font-mono">
+                        DNI: {identificacion.dni} · Cuota: {identificacion.cuota.restantes24h} de {identificacion.cuota.limite24h}
+                      </p>
+
+                      {identificacion.fuente === 'VERIFICACION_MANUAL' && (
+                        <p className="text-xs text-ámbar-medio mt-2 flex items-center gap-1">
+                          <AlertTriangle size={14} strokeWidth={1.5} />
+                          Verificación manual (sin conexión)
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {identificacion.cuota.restantes24h > 0 ? (
+                    <div className="flex gap-3">
+                      <button
+                        onClick={limpiarFormulario}
+                        className="px-4 py-2 text-sm border border-borde rounded-md hover:bg-gray-50 transition-colors font-semibold"
+                      >
+                        Cambiar DNI
+                      </button>
+                      
+                      <button
+                        onClick={continuarAlFormulario}
+                        disabled={identificacion.fuente === 'VERIFICACION_MANUAL' && !identificacion.nombreCompleto && !nombreManual.trim()}
+                        className="flex-1 flex items-center justify-center gap-2 px-6 py-3 bg-azul-acero text-white font-semibold rounded-md hover:bg-azul-acero/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        Continuar a Registrar Daño
+                        <ChevronRight size={20} strokeWidth={GROSOR_TRAZO} />
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex gap-3">
+                      <button
+                        onClick={limpiarFormulario}
+                        className="px-4 py-2 text-sm border border-borde rounded-md hover:bg-gray-50 transition-colors font-semibold"
+                      >
+                        Cambiar DNI
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {cargandoCuotaFondo && (
+                <div className="mt-4 flex items-center gap-2 text-sm text-tinta-secundaria">
+                  <Loader2 size={14} className="animate-spin" />
+                  Actualizando cuota en segundo plano...
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -462,204 +531,295 @@ export function PortalReportante() {
   // RENDER: Paso 2 - Registro del Daño
   if (pasoActivo === 'reporte') {
     return (
-      <div className="min-h-screen bg-lienzo py-8 px-4">
-        <div className="max-w-4xl mx-auto">
-          <div className="bg-superficie border border-borde rounded-lg p-8">
-            <div className="flex items-center justify-between mb-6">
+      <div className="min-h-screen bg-lienzo">
+        {/* Barra compacta de identidad */}
+        {identificacion && (
+          <div className="bg-verde-esmeralda/5 border-b border-verde-esmeralda px-4 py-3">
+            <div className="max-w-6xl mx-auto flex items-center justify-between">
               <div className="flex items-center gap-3">
-                <Camera className="text-azul-acero" size={32} strokeWidth={GROSOR_TRAZO} />
-                <h1 className="text-2xl font-semibold text-tinta">Registro del Daño</h1>
+                <CheckCircle2 className="text-verde-esmeralda" size={20} />
+                <div className="flex-1">
+                  <p className="text-sm font-semibold text-tinta">
+                    {identificacion.nombreCompleto || nombreManual}
+                  </p>
+                  <p className="text-xs text-tinta-secundaria font-mono">
+                    DNI: {identificacion.dni} · Cuota: {identificacion.cuota.restantes24h} de {identificacion.cuota.limite24h}
+                  </p>
+                </div>
               </div>
-              
+
               <button
                 onClick={limpiarFormulario}
-                className="text-sm text-tinta-secundaria hover:text-tinta"
+                className="px-4 py-2 text-sm border border-borde rounded-md hover:bg-gray-50 transition-colors font-semibold"
               >
-                ← Volver
+                Cambiar DNI
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="py-8 px-4">
+          <div className="max-w-4xl mx-auto">
+            {/* Tabs */}
+            <div className="flex gap-4 mb-6 border-b border-borde">
+              <button
+                onClick={() => setVistaActual('formulario')}
+                className={`px-4 py-3 font-semibold text-sm border-b-2 transition-colors ${
+                  vistaActual === 'formulario'
+                    ? 'border-azul-acero text-azul-acero'
+                    : 'border-transparent text-tinta-secundaria hover:text-tinta'
+                }`}
+              >
+                Registrar Daño
+              </button>
+              <button
+                onClick={() => setVistaActual('mis-reportes')}
+                className={`px-4 py-3 font-semibold text-sm border-b-2 transition-colors ${
+                  vistaActual === 'mis-reportes'
+                    ? 'border-azul-acero text-azul-acero'
+                    : 'border-transparent text-tinta-secundaria hover:text-tinta'
+                }`}
+              >
+                Mis Reportes
               </button>
             </div>
 
-            {/* Fotografía */}
-            <div className="mb-8">
-              <label className="block text-sm font-semibold text-tinta mb-3">
-                Fotografía del Daño <span className="text-rojo-critico">*</span>
-              </label>
-              
-              {!reporte.foto ? (
-                <div className="border-2 border-dashed border-borde rounded-lg p-8 text-center">
-                  <Camera className="mx-auto mb-4 text-tinta-secundaria" size={48} strokeWidth={1.5} />
-                  <p className="text-tinta-secundaria mb-4">
-                    Toma o sube una foto clara del daño en la infraestructura
-                  </p>
-                  <label className="inline-flex items-center gap-2 px-6 py-3 bg-azul-acero text-white font-semibold rounded-md cursor-pointer hover:bg-azul-acero/90 transition-colors">
-                    <Camera size={20} strokeWidth={GROSOR_TRAZO} />
-                    Seleccionar Foto
-                    <input
-                      type="file"
-                      accept="image/*"
-                      capture="environment"
-                      onChange={manejarCambioFoto}
-                      className="hidden"
-                    />
-                  </label>
+            {vistaActual === 'formulario' ? (
+              <div className="bg-superficie border border-borde rounded-lg p-8">
+                <div className="flex items-center gap-3 mb-6">
+                  <Camera className="text-azul-acero" size={28} strokeWidth={GROSOR_TRAZO} />
+                  <h2 className="text-xl font-semibold text-tinta">Registro del Daño</h2>
                 </div>
-              ) : (
-                <div className="relative">
-                  <img
-                    src={reporte.foto}
-                    alt="Foto del daño"
-                    className="w-full rounded-lg border border-borde"
-                  />
+
+                {/* Fotografía */}
+                <div className="mb-8">
+                  <label className="block text-sm font-semibold text-tinta mb-3">
+                    Fotografía del Daño <span className="text-rojo-critico">*</span>
+                  </label>
                   
-                  {cargandoTriaje && (
-                    <div className="absolute inset-0 bg-black/50 rounded-lg flex items-center justify-center">
-                      <div className="bg-white rounded-lg p-4">
-                        <Loader2 className="animate-spin text-azul-acero mx-auto mb-2" size={32} />
-                        <p className="text-sm text-tinta-secundaria">Analizando imagen...</p>
-                      </div>
+                  {!reporte.foto ? (
+                    <div className="border-2 border-dashed border-borde rounded-lg p-8 text-center">
+                      <Camera className="mx-auto mb-4 text-tinta-secundaria" size={48} strokeWidth={1.5} />
+                      <p className="text-tinta-secundaria mb-4">
+                        Toma o sube una foto clara del daño en la infraestructura
+                      </p>
+                      <label className="inline-flex items-center gap-2 px-6 py-3 bg-azul-acero text-white font-semibold rounded-md cursor-pointer hover:bg-azul-acero/90 transition-colors">
+                        <Camera size={20} strokeWidth={GROSOR_TRAZO} />
+                        Seleccionar Foto
+                        <input
+                          type="file"
+                          accept="image/*"
+                          capture="environment"
+                          onChange={manejarCambioFoto}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+                  ) : (
+                    <div className="relative">
+                      <img
+                        src={reporte.foto}
+                        alt="Foto del daño"
+                        className="w-full rounded-lg border border-borde"
+                      />
+                      
+                      {cargandoTriaje && (
+                        <div className="absolute inset-0 bg-black/50 rounded-lg flex items-center justify-center">
+                          <div className="bg-white rounded-lg p-4">
+                            <Loader2 className="animate-spin text-azul-acero mx-auto mb-2" size={32} />
+                            <p className="text-sm text-tinta-secundaria">Analizando imagen...</p>
+                          </div>
+                        </div>
+                      )}
+
+                      <label className="absolute top-4 right-4 px-4 py-2 bg-white border border-borde rounded-md cursor-pointer hover:bg-gray-50 transition-colors text-sm font-semibold">
+                        Cambiar Foto
+                        <input
+                          type="file"
+                          accept="image/*"
+                          capture="environment"
+                          onChange={manejarCambioFoto}
+                          className="hidden"
+                        />
+                      </label>
                     </div>
                   )}
 
-                  <label className="absolute top-4 right-4 px-4 py-2 bg-white border border-borde rounded-md cursor-pointer hover:bg-gray-50 transition-colors text-sm font-semibold">
-                    Cambiar Foto
-                    <input
-                      type="file"
-                      accept="image/*"
-                      capture="environment"
-                      onChange={manejarCambioFoto}
-                      className="hidden"
-                    />
+                  {reporte.analisis && !cargandoTriaje && (
+                    <div className="mt-4 bg-azul-acero/5 border border-azul-acero/20 rounded-lg p-4">
+                      <p className="text-sm font-semibold text-tinta mb-2">
+                        ✓ Análisis Técnico Completado
+                      </p>
+                      <p className="text-sm text-tinta-secundaria">
+                        <span className="font-semibold">Severidad:</span> {reporte.analisis.severidad}/5 • 
+                        <span className="font-semibold ml-2">Riesgo:</span> {reporte.analisis.riesgoColapso}
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                {/* Tipo de Infraestructura */}
+                <div className="mb-8">
+                  <label className="block text-sm font-semibold text-tinta mb-3">
+                    Tipo de Infraestructura <span className="text-rojo-critico">*</span>
                   </label>
-                </div>
-              )}
-
-              {/* Resultado del análisis IA */}
-              {reporte.analisis && !cargandoTriaje && (
-                <div className="mt-4 bg-azul-acero/5 border border-azul-acero/20 rounded-lg p-4">
-                  <p className="text-sm font-semibold text-tinta mb-2">
-                    ✓ Análisis Técnico Completado
-                  </p>
-                  <p className="text-sm text-tinta-secundaria">
-                    <span className="font-semibold">Severidad:</span> {reporte.analisis.severidad}/5 • 
-                    <span className="font-semibold ml-2">Riesgo:</span> {reporte.analisis.riesgoColapso}
-                  </p>
-                  <p className="text-xs text-tinta-secundaria mt-2">
-                    {reporte.analisis.diagnosticoTecnico}
-                  </p>
-                </div>
-              )}
-            </div>
-
-            {/* Tipo de Infraestructura */}
-            <div className="mb-8">
-              <label className="block text-sm font-semibold text-tinta mb-3">
-                Tipo de Infraestructura <span className="text-rojo-critico">*</span>
-              </label>
-              <select
-                value={reporte.tipoInfraestructura || ''}
-                onChange={(e) => setReporte(prev => ({ ...prev, tipoInfraestructura: e.target.value as TipoIncidente }))}
-                className="w-full px-4 py-3 border border-borde rounded-md focus:outline-none focus:ring-2 focus:ring-azul-acero"
-                disabled={!reporte.foto}
-              >
-                <option value="">Selecciona el tipo</option>
-                <option value="VIA">Vía / Pista</option>
-                <option value="PUENTE">Puente</option>
-                <option value="DRENAJE">Drenaje / Alcantarillado</option>
-                <option value="RED_ELECTRICA">Red Eléctrica / Poste</option>
-                <option value="AGUA_POTABLE">Agua Potable / Tubería</option>
-                <option value="ESTABLECIMIENTO_PUBLICO">Establecimiento Público</option>
-              </select>
-            </div>
-
-            {/* Ubicación */}
-            <div className="mb-8">
-              <label className="block text-sm font-semibold text-tinta mb-3">
-                Ubicación del Daño <span className="text-rojo-critico">*</span>
-              </label>
-              
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
-                <div>
-                  <label className="block text-xs text-tinta-secundaria mb-2">Distrito</label>
                   <select
-                    value={reporte.distrito}
-                    onChange={(e) => setReporte(prev => ({ ...prev, distrito: e.target.value as Distrito }))}
-                    className="w-full px-3 py-2 border border-borde rounded-md focus:outline-none focus:ring-2 focus:ring-azul-acero"
+                    value={reporte.tipoInfraestructura || ''}
+                    onChange={(e) => setReporte(prev => ({ ...prev, tipoInfraestructura: e.target.value as TipoIncidente }))}
+                    className="w-full px-4 py-3 border border-borde rounded-md focus:outline-none focus:ring-2 focus:ring-azul-acero"
+                    disabled={!reporte.foto}
                   >
-                    {DISTRITOS.map(d => (
-                      <option key={d} value={d}>{d}</option>
-                    ))}
+                    <option value="">Selecciona el tipo</option>
+                    <option value="VIA">Vía / Pista</option>
+                    <option value="PUENTE">Puente</option>
+                    <option value="DRENAJE">Drenaje / Alcantarillado</option>
+                    <option value="RED_ELECTRICA">Red Eléctrica / Poste</option>
+                    <option value="AGUA_POTABLE">Agua Potable / Tubería</option>
+                    <option value="ESTABLECIMIENTO_PUBLICO">Establecimiento Público</option>
                   </select>
                 </div>
 
-                <div>
-                  <label className="block text-xs text-tinta-secundaria mb-2">Punto de Referencia</label>
-                  <input
-                    type="text"
-                    value={reporte.puntoReferencia}
-                    onChange={(e) => setReporte(prev => ({ ...prev, puntoReferencia: e.target.value }))}
-                    className="w-full px-3 py-2 border border-borde rounded-md focus:outline-none focus:ring-2 focus:ring-azul-acero"
-                    placeholder="Ej: Cerca al mercado central"
+                {/* Ubicación */}
+                <div className="mb-8">
+                  <label className="block text-sm font-semibold text-tinta mb-3">
+                    Ubicación del Daño <span className="text-rojo-critico">*</span>
+                  </label>
+                  
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                    <div>
+                      <label className="block text-xs text-tinta-secundaria mb-2">Distrito</label>
+                      <select
+                        value={reporte.distrito}
+                        onChange={(e) => setReporte(prev => ({ ...prev, distrito: e.target.value as Distrito }))}
+                        className="w-full px-3 py-2 border border-borde rounded-md focus:outline-none focus:ring-2 focus:ring-azul-acero"
+                      >
+                        {DISTRITOS.map(d => (
+                          <option key={d} value={d}>{d}</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs text-tinta-secundaria mb-2">Punto de Referencia</label>
+                      <input
+                        type="text"
+                        value={reporte.puntoReferencia}
+                        onChange={(e) => setReporte(prev => ({ ...prev, puntoReferencia: e.target.value }))}
+                        className="w-full px-3 py-2 border border-borde rounded-md focus:outline-none focus:ring-2 focus:ring-azul-acero"
+                        placeholder="Ej: Cerca al mercado"
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    onClick={obtenerUbicacionGPS}
+                    className="flex items-center gap-2 px-4 py-2 border border-borde rounded-md hover:bg-gray-50 transition-colors text-sm font-semibold"
+                  >
+                    <MapPin size={16} strokeWidth={GROSOR_TRAZO} />
+                    Usar Mi Ubicación GPS
+                  </button>
+
+                  {reporte.gpsLat && reporte.gpsLon && (
+                    <p className="text-xs text-tinta-secundaria mt-2 font-mono">
+                      Coordenadas: {reporte.gpsLat.toFixed(6)}, {reporte.gpsLon.toFixed(6)}
+                    </p>
+                  )}
+                </div>
+
+                {/* Descripción */}
+                <div className="mb-8">
+                  <label className="block text-sm font-semibold text-tinta mb-3">
+                    Descripción Breve (Opcional)
+                  </label>
+                  <textarea
+                    value={reporte.descripcion}
+                    onChange={(e) => setReporte(prev => ({ ...prev, descripcion: e.target.value }))}
+                    rows={3}
+                    maxLength={500}
+                    className="w-full px-4 py-3 border border-borde rounded-md focus:outline-none focus:ring-2 focus:ring-azul-acero resize-none"
+                    placeholder="Describe brevemente el daño..."
                   />
+                  <p className="text-xs text-tinta-secundaria mt-1 text-right">
+                    {reporte.descripcion.length}/500
+                  </p>
+                </div>
+
+                {/* Botones */}
+                <div className="flex gap-4">
+                  <button
+                    onClick={() => setPasoActivo('identificacion')}
+                    className="px-6 py-3 border border-borde rounded-md hover:bg-gray-50 transition-colors font-semibold"
+                  >
+                    Cancelar
+                  </button>
+                  
+                  <button
+                    onClick={enviarReporteFinal}
+                    disabled={!reporte.foto || !reporte.tipoInfraestructura || (!reporte.gpsLat && !reporte.puntoReferencia) || enviandoReporte}
+                    className="flex-1 flex items-center justify-center gap-2 px-6 py-3 bg-azul-acero text-white font-semibold rounded-md hover:bg-azul-acero/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {enviandoReporte ? (
+                      <>
+                        <Loader2 size={20} className="animate-spin" />
+                        Enviando...
+                      </>
+                    ) : (
+                      'Enviar Reporte de Daño'
+                    )}
+                  </button>
                 </div>
               </div>
+            ) : (
+              // Mis Reportes
+              <div className="bg-superficie border border-borde rounded-lg p-8">
+                <h2 className="text-xl font-semibold text-tinta mb-6">Mis Reportes</h2>
 
-              <button
-                onClick={obtenerUbicacionGPS}
-                className="flex items-center gap-2 px-4 py-2 border border-borde rounded-md hover:bg-gray-50 transition-colors text-sm font-semibold"
-              >
-                <MapPin size={16} strokeWidth={GROSOR_TRAZO} />
-                Usar Mi Ubicación GPS
-              </button>
-
-              {reporte.gpsLat && reporte.gpsLon && (
-                <p className="text-xs text-tinta-secundaria mt-2 font-mono">
-                  Coordenadas: {reporte.gpsLat.toFixed(6)}, {reporte.gpsLon.toFixed(6)}
-                </p>
-              )}
-            </div>
-
-            {/* Descripción */}
-            <div className="mb-8">
-              <label className="block text-sm font-semibold text-tinta mb-3">
-                Descripción Breve (Opcional)
-              </label>
-              <textarea
-                value={reporte.descripcion}
-                onChange={(e) => setReporte(prev => ({ ...prev, descripcion: e.target.value }))}
-                rows={3}
-                maxLength={500}
-                className="w-full px-4 py-3 border border-borde rounded-md focus:outline-none focus:ring-2 focus:ring-azul-acero resize-none"
-                placeholder="Describe brevemente el daño observado..."
-              />
-              <p className="text-xs text-tinta-secundaria mt-1 text-right">
-                {reporte.descripcion.length}/500 caracteres
-              </p>
-            </div>
-
-            {/* Botón Enviar */}
-            <div className="flex gap-4">
-              <button
-                onClick={() => setPasoActivo('identificacion')}
-                className="px-6 py-3 border border-borde rounded-md hover:bg-gray-50 transition-colors font-semibold"
-              >
-                Cancelar
-              </button>
-              
-              <button
-                onClick={enviarReporteFinal}
-                disabled={!reporte.foto || !reporte.tipoInfraestructura || (!reporte.gpsLat && !reporte.puntoReferencia) || enviandoReporte}
-                className="flex-1 flex items-center justify-center gap-2 px-6 py-3 bg-azul-acero text-white font-semibold rounded-md hover:bg-azul-acero/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {enviandoReporte ? (
-                  <>
-                    <Loader2 size={20} className="animate-spin" />
-                    Enviando...
-                  </>
+                {misReportes.length === 0 ? (
+                  <div className="text-center py-12">
+                    <AlertCircle className="mx-auto mb-4 text-tinta-secundaria" size={48} strokeWidth={1.5} />
+                    <p className="text-tinta-secundaria">No tienes reportes registrados aún.</p>
+                  </div>
                 ) : (
-                  'Enviar Reporte de Daño'
+                  <div className="space-y-4">
+                    {misReportes.map((r) => (
+                      <div key={r.codigoExpediente} className="border border-borde rounded-lg p-4 hover:bg-gray-50 transition-colors">
+                        <div className="flex items-start justify-between mb-2">
+                          <div>
+                            <p className="font-mono font-semibold text-azul-acero">{r.codigoExpediente}</p>
+                            <p className="text-sm text-tinta-secundaria">
+                              {r.tipoInfraestructura.replace('_', ' ')} • {r.distrito}
+                            </p>
+                          </div>
+                          
+                          <span className={`px-3 py-1 text-xs font-semibold rounded-full ${
+                            r.estado === 'RECUPERADO' ? 'bg-verde-esmeralda/10 text-verde-esmeralda' :
+                            r.estado === 'EN_REPARACION' ? 'bg-azul-acero/10 text-azul-acero' :
+                            r.estado === 'APROBADO_PLAN' ? 'bg-ámbar-medio/10 text-ámbar-medio' :
+                            'bg-gray-100 text-tinta-secundaria'
+                          }`}>
+                            {r.estado.replace('_', ' ')}
+                          </span>
+                        </div>
+
+                        <p className="text-sm text-tinta mb-2">{r.direccionReferencia}</p>
+                        <p className="text-xs text-tinta-secundaria font-mono">
+                          {new Date(r.creadoEn).toLocaleDateString('es-PE')}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
                 )}
-              </button>
-            </div>
+
+                {identificacion && identificacion.cuota.restantes24h > 0 && (
+                  <button
+                    onClick={() => setVistaActual('formulario')}
+                    className="mt-6 w-full px-6 py-3 bg-azul-acero text-white font-semibold rounded-md hover:bg-azul-acero/90 transition-colors"
+                  >
+                    Registrar Nueva Incidencia
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -697,7 +857,7 @@ export function PortalReportante() {
               <button
                 onClick={() => {
                   setVistaActual('mis-reportes');
-                  limpiarFormulario();
+                  setPasoActivo('reporte');
                   setCodigoExpedienteCreado(null);
                 }}
                 className="flex-1 px-6 py-3 border border-borde rounded-md hover:bg-gray-50 transition-colors font-semibold"
@@ -707,85 +867,26 @@ export function PortalReportante() {
               
               <button
                 onClick={() => {
-                  limpiarFormulario();
+                  setVistaActual('formulario');
+                  setPasoActivo('reporte');
                   setCodigoExpedienteCreado(null);
+                  setReporte({
+                    foto: null,
+                    fotoFile: null,
+                    analisis: null,
+                    tipoInfraestructura: null,
+                    gpsLat: null,
+                    gpsLon: null,
+                    distrito: 'Lambayeque',
+                    puntoReferencia: '',
+                    descripcion: '',
+                  });
                 }}
                 className="flex-1 px-6 py-3 bg-azul-acero text-white font-semibold rounded-md hover:bg-azul-acero/90 transition-colors"
               >
                 Crear Nuevo Reporte
               </button>
             </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // RENDER: Vista "Mis Reportes"
-  if (vistaActual === 'mis-reportes' && identificacion) {
-    return (
-      <div className="min-h-screen bg-lienzo py-8 px-4">
-        <div className="max-w-4xl mx-auto">
-          <div className="bg-superficie border border-borde rounded-lg p-8">
-            <div className="flex items-center justify-between mb-6">
-              <h1 className="text-2xl font-semibold text-tinta">Mis Reportes</h1>
-              
-              <button
-                onClick={() => setVistaActual('formulario')}
-                className="text-sm text-tinta-secundaria hover:text-tinta"
-              >
-                ← Volver al inicio
-              </button>
-            </div>
-
-            {misReportes.length === 0 ? (
-              <div className="text-center py-12">
-                <AlertCircle className="mx-auto mb-4 text-tinta-secundaria" size={48} strokeWidth={1.5} />
-                <p className="text-tinta-secundaria">
-                  No tienes reportes registrados aún.
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {misReportes.map((r) => (
-                  <div key={r.codigoExpediente} className="border border-borde rounded-lg p-4 hover:bg-gray-50 transition-colors">
-                    <div className="flex items-start justify-between mb-2">
-                      <div>
-                        <p className="font-mono font-semibold text-azul-acero">
-                          {r.codigoExpediente}
-                        </p>
-                        <p className="text-sm text-tinta-secundaria">
-                          {r.tipoInfraestructura.replace('_', ' ')} • {r.distrito}
-                        </p>
-                      </div>
-                      
-                      <span className={`px-3 py-1 text-xs font-semibold rounded-full ${
-                        r.estado === 'RECUPERADO' ? 'bg-verde-esmeralda/10 text-verde-esmeralda' :
-                        r.estado === 'EN_REPARACION' ? 'bg-azul-acero/10 text-azul-acero' :
-                        r.estado === 'APROBADO_PLAN' ? 'bg-ámbar-medio/10 text-ámbar-medio' :
-                        'bg-gray-100 text-tinta-secundaria'
-                      }`}>
-                        {r.estado.replace('_', ' ')}
-                      </span>
-                    </div>
-
-                    <p className="text-sm text-tinta mb-2">
-                      {r.direccionReferencia || 'Sin referencia'}
-                    </p>
-
-                    <p className="text-xs text-tinta-secundaria font-mono">
-                      Reportado: {new Date(r.creadoEn).toLocaleDateString('es-PE', {
-                        day: '2-digit',
-                        month: 'short',
-                        year: 'numeric',
-                        hour: '2-digit',
-                        minute: '2-digit'
-                      })}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
         </div>
       </div>
