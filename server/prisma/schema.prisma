@@ -100,3 +100,16 @@ model ReporteCiudadano {
   @@index([createdAt])
   @@map("reportes_ciudadanos")
 }
+
+model CiudadanoVerificado {
+  dni                String   @id
+  nombreCompleto     String
+  nombres            String?
+  apellidoPaterno    String?
+  apellidoMaterno    String?
+  fuente             String   @default("API_RENIEC")
+  verificadoEn       DateTime @default(now())
+  actualizadoEn      DateTime @updatedAt
+
+  @@map("ciudadanos_verificados")
+}

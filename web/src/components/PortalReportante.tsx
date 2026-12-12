@@ -2,7 +2,7 @@
 // Diseño limpio Civic-Tech, 100% responsivo, flujo guiado en 2 pasos
 
 import { useState, useEffect, useCallback } from 'react';
-import { Camera, MapPin, ChevronRight, CheckCircle2, AlertCircle, Loader2, User } from 'lucide-react';
+import { Camera, MapPin, ChevronRight, CheckCircle2, AlertCircle, Loader2, User, AlertTriangle } from 'lucide-react';
 import { consultarDni, analizarImagen, type MiReporte, obtenerMisReportes } from '../api';
 import { DISTRITOS, type Distrito, type TipoIncidente, type AnalisisTriaje } from '../types/dominio';
 import { GROSOR_TRAZO } from '../lib/iconos';
@@ -10,7 +10,7 @@ import { GROSOR_TRAZO } from '../lib/iconos';
 interface DatosIdentificacion {
   dni: string;
   nombreCompleto: string | null;
-  fuente: 'API_RENIEC' | 'VERIFICACION_MANUAL';
+  fuente: 'API_RENIEC' | 'CACHE_BD' | 'VERIFICACION_MANUAL';
   cuota: {
     usados24h: number;
     limite24h: number;
@@ -396,9 +396,15 @@ export function PortalReportante() {
                     <p className="font-semibold text-tinta mb-2">DNI Verificado</p>
                     
                     {identificacion.nombreCompleto ? (
-                      <p className="text-tinta-secundaria">
-                        <span className="font-semibold">Nombre:</span> {identificacion.nombreCompleto}
-                      </p>
+                      <>
+                        <p className="text-tinta-secundaria">
+                          <span className="font-semibold">Nombre:</span> {identificacion.nombreCompleto}
+                        </p>
+                        <p className="text-xs text-tinta-secundaria mt-1">
+                          {identificacion.fuente === 'API_RENIEC' && '✓ Identidad verificada (RENIEC)'}
+                          {identificacion.fuente === 'CACHE_BD' && '✓ Identidad verificada (caché)'}
+                        </p>
+                      </>
                     ) : (
                       <div className="mt-3">
                         <label className="block text-sm font-semibold text-tinta mb-2">
@@ -419,8 +425,9 @@ export function PortalReportante() {
                     </p>
 
                     {identificacion.fuente === 'VERIFICACION_MANUAL' && (
-                      <p className="text-xs text-ámbar-medio mt-2">
-                        ⚠ Verificación manual (sin conexión a RENIEC)
+                      <p className="text-xs text-ámbar-medio mt-2 flex items-center gap-1">
+                        <AlertTriangle size={14} strokeWidth={1.5} />
+                        Verificación manual (sin conexión a RENIEC)
                       </p>
                     )}
                   </div>

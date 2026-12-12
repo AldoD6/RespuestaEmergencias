@@ -760,7 +760,7 @@ export function createApp() {
   // ENDPOINTS CIUDADANOS (SIN AUTENTICACIÓN)
   // ═══════════════════════════════════════════════════════════════════════════
 
-  // GET /api/ciudadano/dni/:dni - Verificación DNI con cuota 24h
+  // GET /api/ciudadano/dni/:dni - Verificación DNI con caché persistente en Neon
   app.get(
     "/api/ciudadano/dni/:dni",
     asyncHandler(async (req, res) => {
@@ -771,7 +771,7 @@ export function createApp() {
         return res.status(400).json({ error: "DNI inválido (debe ser 8 dígitos numéricos)" });
       }
 
-      // Contar reportes en últimas 24 horas
+      // 1. Contar reportes en últimas 24 horas
       const hace24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
       const reportes24h = await prisma.reporteCiudadano.count({
         where: {
@@ -783,18 +783,57 @@ export function createApp() {
       const LIMITE_24H = 4;
       const restantes = Math.max(0, LIMITE_24H - reportes24h);
 
-      // Intentar consultar API RENIEC (con timeout)
+      // 2. Buscar en caché Neon primero
+      let ciudadano = await prisma.ciudadanoVerificado.findUnique({
+        where: { dni }
+      });
+
+      if (ciudadano) {
+        // ✅ Caché hit: responder sin consumir API
+        return res.json({
+          dni,
+          nombreCompleto: ciudadano.nombreCompleto,
+          fuente: "CACHE_BD",
+          cuota: {
+            usados24h: reportes24h,
+            limite24h: LIMITE_24H,
+            restantes24h: restantes
+          }
+        });
+      }
+
+      // 3. Si no existe en caché, consultar ApiPeru
       let nombreCompleto = null;
       let fuente = "VERIFICACION_MANUAL";
 
       try {
         const datosReniec = await consultarDniReniec(dni);
-        if (datosReniec) {
-          nombreCompleto = formatearNombreCompleto(datosReniec);
+        if (datosReniec && datosReniec.nombreCompleto) {
+          nombreCompleto = datosReniec.nombreCompleto;
           fuente = "API_RENIEC";
+
+          // Guardar en caché para próximas consultas
+          await prisma.ciudadanoVerificado.upsert({
+            where: { dni },
+            update: {
+              nombreCompleto,
+              nombres: datosReniec.nombres,
+              apellidoPaterno: datosReniec.apellidoPaterno,
+              apellidoMaterno: datosReniec.apellidoMaterno,
+              fuente: "API_RENIEC"
+            },
+            create: {
+              dni,
+              nombreCompleto,
+              nombres: datosReniec.nombres,
+              apellidoPaterno: datosReniec.apellidoPaterno,
+              apellidoMaterno: datosReniec.apellidoMaterno,
+              fuente: "API_RENIEC"
+            }
+          });
         }
       } catch (error) {
-        console.warn(`Error consultando RENIEC para DNI ${dni}:`, error.message);
+        console.warn(`Error consultando ApiPeru para DNI ${dni}:`, error.message);
         // Continuar con verificación manual
       }
 

@@ -145,7 +145,7 @@ export interface ConsultaDniRespuesta {
   ok: boolean;
   dni: string;
   nombreCompleto: string | null;
-  fuente: 'API_RENIEC' | 'VERIFICACION_MANUAL';
+  fuente: 'API_RENIEC' | 'CACHE_BD' | 'VERIFICACION_MANUAL';
   cuota: {
     usados24h: number;
     limite24h: number;
