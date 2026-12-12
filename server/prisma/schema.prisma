@@ -88,6 +88,7 @@ model ReporteCiudadano {
   reporterId           String?
   clientId             String?  @unique
   dniReportante        String?
+  nombreReportante     String?
   estadoSincronizacion String   @default("PENDIENTE")
   metadata_triaje      Json     @default("{}")
   createdAt            DateTime @default(now())

@@ -182,23 +182,26 @@ export interface SolicitudTriaje {
   mimeType: string;
   descripcionOpcional?: string;
   distrito?: string;
+  dniReportante?: string;
 }
 
 export interface AnalisisTriaje {
-  tipoInfraestructura: TipoIncidente;
+  esInfraestructuraValida?: boolean;
+  motivoRechazo?: string | null;
+  tipoInfraestructura: TipoIncidente | null;
   /** 1–5 */
-  severidad: number;
-  tituloSugerido: string;
-  diagnosticoTecnico: string;
-  riesgoColapso: RiesgoColapso;
-  maquinariaSugerida: string[];
-  materialesSugeridos: string[];
-  costoEstimadoSoles: number;
+  severidad: number | null;
+  tituloSugerido: string | null;
+  diagnosticoTecnico: string | null;
+  riesgoColapso: RiesgoColapso | null;
+  maquinariaSugerida: string[] | null;
+  materialesSugeridos: string[] | null;
+  costoEstimadoSoles: number | null;
   /** 1–3 */
-  cuadrillasRequeridas: number;
-  poblacionAfectadaEstimada: number;
+  cuadrillasRequeridas: number | null;
+  poblacionAfectadaEstimada: number | null;
   /** 0–100 */
-  confianza: number;
+  confianza: number | null;
   modoAnalisis: ModoAnalisis;
 }
 
@@ -208,14 +211,22 @@ export interface NuevoReporte {
   /** UUID generado en el dispositivo; hace idempotente el reintento. */
   clientId: string;
   tipoInfraestructura: TipoIncidente;
-  gpsLat: number;
-  gpsLon: number;
-  /** Data URL JPEG comprimida. */
-  fotoUrl?: string;
-  descripcion: string;
   distrito: string;
+  descripcion: string;
+  latitud: number;
+  longitud: number;
+  direccionReferencia: string;
+  fotoBase64: string;
+  mimeType: string;
+  reportadoPor: string;
   /** DNI del reportante (8 dígitos, cadena numérica). Protegido server-side. */
-  dniReportante: string;
+  dniReportante?: string;
+  /** Nombre completo del reportante (verificado por API o ingresado manualmente). */
+  nombreReportante?: string;
+  /** Legacy fields for compatibility */
+  gpsLat?: number;
+  gpsLon?: number;
+  fotoUrl?: string;
   /** Presente solo si el análisis se hizo con conexión; si falta, lo hace el servidor. */
   triajeDiagnostico?: AnalisisTriaje;
 }
@@ -226,6 +237,7 @@ export interface RespuestaCrearIncidente {
   /** El clientId ya estaba registrado (reintento). */
   repetido: boolean;
   incidente: IncidenteDano;
+  codigoExpediente: string;
 }
 
 // ───────── POST /api/simulador/optimizar ─────────

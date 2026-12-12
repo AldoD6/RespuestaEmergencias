@@ -17,6 +17,7 @@ import { calcularIndiceCriticidad } from "./services/criticidad.js";
 import { optimizarPlanRecuperacion } from "./services/optimizador.js";
 import { analizarImagenInfraestructura } from "./services/visionIa.js";
 import { validarDniPeruano, validarGeocercaLambayeque } from "./services/seguridad.js";
+import { consultarDniReniec, formatearNombreCompleto } from "./services/consultaDni.js";
 import {
   infraestructuraParaServicio,
   incidenteParaServicio,
@@ -59,7 +60,8 @@ const triageSchema = z.object({
   imagenBase64: z.string().min(1).max(8_000_000),
   mimeType: z.string().default("image/jpeg"),
   descripcionOpcional: z.string().max(1000).optional().default(""),
-  distrito: z.string().default("Lambayeque")
+  distrito: z.string().default("Lambayeque"),
+  dniReportante: z.string().optional()
 });
 
 // La foto viaja comprimida como data URL (reporte offline) o como URL https.
@@ -79,6 +81,7 @@ const reporteSchema = z.object({
   descripcion: z.string().max(1000).optional().default(""),
   distrito: z.string().min(1).max(60).optional().default("Lambayeque"),
   dniReportante: z.string().optional(),
+  nombreReportante: z.string().max(200).optional(),
   triajeDiagnostico: z
     .object({
       severidad: z.number().min(1).max(5),
@@ -163,6 +166,10 @@ async function siguienteExpediente(distrito) {
   }
   return `${formatearExpediente(distrito, numero)}-${Date.now() % 1000}`;
 }
+
+const asyncHandler = (fn) => (req, res, next) => {
+  Promise.resolve(fn(req, res, next)).catch(next);
+};
 
 // === APP ===
 
@@ -357,6 +364,30 @@ export function createApp() {
         return res.status(400).json({ error: "Datos inválidos", details: data.error.issues });
       }
 
+      // === QUOTA CHECK: Si viene dniReportante, verificar límite 24h ===
+      if (data.data.dniReportante && validarDniPeruano(data.data.dniReportante)) {
+        const hace24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
+        const reportes24h = await prisma.reporteCiudadano.count({
+          where: {
+            dniReportante: data.data.dniReportante,
+            createdAt: { gte: hace24h }
+          }
+        });
+
+        const LIMITE_24H = 4;
+        if (reportes24h >= LIMITE_24H) {
+          return res.status(429).json({
+            error: "Límite de reportes alcanzado",
+            mensaje: `Has alcanzado el límite de ${LIMITE_24H} reportes en 24 horas. Intenta mañana.`,
+            cuota: {
+              usados24h: reportes24h,
+              limite24h: LIMITE_24H,
+              restantes24h: 0
+            }
+          });
+        }
+      }
+
       const analisis = await analizarImagenInfraestructura(data.data);
       res.json(analisis);
     })
@@ -502,6 +533,7 @@ export function createApp() {
                 gpsLon: datos.gpsLon,
                 clientId: datos.clientId,
                 dniReportante: datos.dniReportante,
+                nombreReportante: datos.nombreReportante,
                 reporterId: req.user?.sub,
                 estadoSincronizacion: "SINCRONIZADO",
                 metadata_triaje: metadataTriaje
@@ -523,7 +555,12 @@ export function createApp() {
             })
           ]);
 
-          return res.status(200).json({ fusionado: true, repetido: false, incidente });
+          return res.status(200).json({ 
+            fusionado: true, 
+            repetido: false, 
+            incidente,
+            codigoExpediente: incidente.metadata?.codigo_expediente || `INC-${incidente.id.slice(0, 8).toUpperCase()}`
+          });
         }
 
         // === CREAR NUEVO ===
@@ -565,6 +602,7 @@ export function createApp() {
                 gpsLon: datos.gpsLon,
                 clientId: datos.clientId,
                 dniReportante: datos.dniReportante,
+                nombreReportante: datos.nombreReportante,
                 reporterId: req.user?.sub,
                 estadoSincronizacion: "SINCRONIZADO",
                 metadata_triaje: metadataTriaje
@@ -573,7 +611,12 @@ export function createApp() {
           }
         });
 
-        return res.status(201).json({ fusionado: false, repetido: false, incidente });
+        return res.status(201).json({ 
+          fusionado: false, 
+          repetido: false, 
+          incidente,
+          codigoExpediente: incidente.metadata?.codigo_expediente || `INC-${incidente.id.slice(0, 8).toUpperCase()}`
+        });
       } catch (error) {
         // Dos envíos simultáneos con el mismo clientId: el segundo choca con la restricción única.
         if (error?.code === "P2002" && datos.clientId) {
@@ -710,6 +753,111 @@ export function createApp() {
       });
 
       res.status(201).json(plan);
+    })
+  );
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // ENDPOINTS CIUDADANOS (SIN AUTENTICACIÓN)
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  // GET /api/ciudadano/dni/:dni - Verificación DNI con cuota 24h
+  app.get(
+    "/api/ciudadano/dni/:dni",
+    asyncHandler(async (req, res) => {
+      const { dni } = req.params;
+
+      // Validar formato DNI
+      if (!validarDniPeruano(dni)) {
+        return res.status(400).json({ error: "DNI inválido (debe ser 8 dígitos numéricos)" });
+      }
+
+      // Contar reportes en últimas 24 horas
+      const hace24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
+      const reportes24h = await prisma.reporteCiudadano.count({
+        where: {
+          dniReportante: dni,
+          createdAt: { gte: hace24h }
+        }
+      });
+
+      const LIMITE_24H = 4;
+      const restantes = Math.max(0, LIMITE_24H - reportes24h);
+
+      // Intentar consultar API RENIEC (con timeout)
+      let nombreCompleto = null;
+      let fuente = "VERIFICACION_MANUAL";
+
+      try {
+        const datosReniec = await consultarDniReniec(dni);
+        if (datosReniec) {
+          nombreCompleto = formatearNombreCompleto(datosReniec);
+          fuente = "API_RENIEC";
+        }
+      } catch (error) {
+        console.warn(`Error consultando RENIEC para DNI ${dni}:`, error.message);
+        // Continuar con verificación manual
+      }
+
+      res.json({
+        dni,
+        nombreCompleto,
+        fuente,
+        cuota: {
+          usados24h: reportes24h,
+          limite24h: LIMITE_24H,
+          restantes24h: restantes
+        }
+      });
+    })
+  );
+
+  // GET /api/ciudadano/mis-reportes/:dni - Historial del ciudadano
+  app.get(
+    "/api/ciudadano/mis-reportes/:dni",
+    asyncHandler(async (req, res) => {
+      const { dni } = req.params;
+
+      if (!validarDniPeruano(dni)) {
+        return res.status(400).json({ error: "DNI inválido" });
+      }
+
+      const reportes = await prisma.reporteCiudadano.findMany({
+        where: { dniReportante: dni },
+        include: {
+          incidente: {
+            select: {
+              id: true,
+              tipoInfraestructura: true,
+              estado: true,
+              severidad: true,
+              indiceCriticidad: true,
+              distrito: true,
+              gpsLat: true,
+              gpsLon: true,
+              metadata: true,
+              createdAt: true
+            }
+          }
+        },
+        orderBy: { createdAt: "desc" },
+        take: 50 // Limitar a últimos 50 reportes
+      });
+
+      const resultado = reportes.map(r => ({
+        codigoExpediente: r.incidente.metadata?.codigo_expediente || `INC-${r.incidente.id.slice(0, 8).toUpperCase()}`,
+        titulo: `${r.incidente.tipoInfraestructura.replace('_', ' ')} - ${r.incidente.distrito}`,
+        tipoInfraestructura: r.incidente.tipoInfraestructura,
+        estado: r.incidente.estado,
+        severidad: r.incidente.severidad,
+        indiceCriticidad: r.incidente.indiceCriticidad,
+        gpsLat: r.incidente.gpsLat,
+        gpsLon: r.incidente.gpsLon,
+        distrito: r.incidente.distrito,
+        direccionReferencia: `${r.incidente.distrito} (${r.incidente.gpsLat.toFixed(4)}, ${r.incidente.gpsLon.toFixed(4)})`,
+        creadoEn: r.createdAt.toISOString()
+      }));
+
+      res.json(resultado);
     })
   );
 

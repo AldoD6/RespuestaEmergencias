@@ -14,6 +14,8 @@ export const EVENTO_COLA = 'cola-reportes:cambio';
 
 export interface ReporteEnCola extends NuevoReporte {
   encoladoEn: string;
+  dniReportante?: string;
+  nombreReportante?: string;
 }
 
 export type ResultadoEnvio =

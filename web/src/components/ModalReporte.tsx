@@ -96,7 +96,7 @@ export function ModalReporte({ distritoInicial, enLinea, onCerrar, onRegistrado 
         controlador.signal,
       );
       setAnalisis(a);
-      if (!tipoManual.current) setTipo(a.tipoInfraestructura);
+      if (!tipoManual.current && a.tipoInfraestructura) setTipo(a.tipoInfraestructura);
     } catch (e) {
       if (esAbortado(e)) return;
       setAnalisis(null);
@@ -174,11 +174,17 @@ export function ModalReporte({ distritoInicial, enLinea, onCerrar, onRegistrado 
     const reporte: NuevoReporte = {
       clientId: clientId.current,
       tipoInfraestructura: tipo,
-      gpsLat: latNum,
-      gpsLon: lonNum,
-      descripcion: descripcion.trim(),
       distrito,
+      descripcion: descripcion.trim(),
+      latitud: latNum,
+      longitud: lonNum,
+      direccionReferencia: '', // Legacy field
+      fotoBase64: foto?.dataUrl.split(',')[1] || '',
+      mimeType: foto?.dataUrl.match(/^data:([^;]+);base64,/)?.[1] || 'image/jpeg',
+      reportadoPor: 'Anónimo', // Legacy field
       dniReportante: dniLimpio,
+      gpsLat: latNum, // Legacy compatibility
+      gpsLon: lonNum, // Legacy compatibility
       ...(foto ? { fotoUrl: foto.dataUrl } : {}),
       ...(analisis ? { triajeDiagnostico: analisis } : {}),
     };
@@ -332,16 +338,16 @@ export function ModalReporte({ distritoInicial, enLinea, onCerrar, onRegistrado 
                   </div>
                   <div>
                     <dt className="text-tinta-2">Costo estimado</dt>
-                    <dd className="num font-bold">{formatearSoles(analisis.costoEstimadoSoles)}</dd>
+                    <dd className="num font-bold">{formatearSoles(analisis.costoEstimadoSoles || 0)}</dd>
                   </div>
                   <div>
                     <dt className="text-tinta-2">Población afectada</dt>
-                    <dd className="num font-bold">{formatearEntero(analisis.poblacionAfectadaEstimada)}</dd>
+                    <dd className="num font-bold">{formatearEntero(analisis.poblacionAfectadaEstimada || 0)}</dd>
                   </div>
                 </dl>
                 <p className="text-xs text-tinta-2">
                   Método: <span className="font-semibold text-tinta">{ETIQUETA_MODO[analisis.modoAnalisis]}</span> · confianza{' '}
-                  <span className="num">{Math.round(analisis.confianza)}%</span>
+                  <span className="num">{Math.round(analisis.confianza || 0)}%</span>
                 </p>
               </div>
             )}

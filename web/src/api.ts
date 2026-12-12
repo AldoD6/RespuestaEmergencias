@@ -15,6 +15,7 @@ import type {
   SolicitudPlan,
   SolicitudTriaje,
   EstadoIncidente,
+  TipoIncidente,
   Usuario,
 } from './types/dominio';
 
@@ -137,3 +138,37 @@ export const listarPlanes = (signal?: AbortSignal) => solicitar<PlanRecuperacion
 
 export const guardarPlan = (solicitud: SolicitudPlan) =>
   solicitar<PlanRecuperacion>('/planes', { metodo: 'POST', cuerpo: solicitud });
+
+// ───────── Portal Ciudadano ─────────
+
+export interface ConsultaDniRespuesta {
+  ok: boolean;
+  dni: string;
+  nombreCompleto: string | null;
+  fuente: 'API_RENIEC' | 'VERIFICACION_MANUAL';
+  cuota: {
+    usados24h: number;
+    limite24h: number;
+    restantes24h: number;
+  };
+}
+
+export interface MiReporte {
+  codigoExpediente: string;
+  titulo: string;
+  tipoInfraestructura: TipoIncidente;
+  estado: EstadoIncidente;
+  severidad: number;
+  indiceCriticidad: number;
+  gpsLat: number;
+  gpsLon: number;
+  distrito: string;
+  direccionReferencia: string;
+  creadoEn: string;
+}
+
+export const consultarDni = (dni: string, signal?: AbortSignal) =>
+  solicitar<ConsultaDniRespuesta>(`/ciudadano/dni/${encodeURIComponent(dni)}`, { signal, sinToken: true });
+
+export const obtenerMisReportes = (dni: string, signal?: AbortSignal) =>
+  solicitar<MiReporte[]>(`/ciudadano/mis-reportes/${encodeURIComponent(dni)}`, { signal, sinToken: true });
