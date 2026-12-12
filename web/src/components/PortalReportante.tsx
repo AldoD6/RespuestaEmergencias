@@ -2,10 +2,11 @@
 // Diseño limpio Civic-Tech, 100% responsivo, flujo optimizado
 
 import { useState, useEffect, useCallback } from 'react';
-import { Camera, MapPin, ChevronRight, CheckCircle2, AlertCircle, Loader2, User, AlertTriangle } from 'lucide-react';
+import { Camera, MapPin, CheckCircle2, AlertCircle, Loader2, User } from 'lucide-react';
 import { consultarDni, analizarImagen, type MiReporte, obtenerMisReportes } from '../api';
 import { DISTRITOS, type Distrito, type TipoIncidente, type AnalisisTriaje } from '../types/dominio';
 import { GROSOR_TRAZO } from '../lib/iconos';
+import { DetalleReporteCiudadano } from './DetalleReporteCiudadano';
 
 const CLAVE_STORAGE_CIUDADANO = 'infraalerta_ciudadano_v1';
 
@@ -52,6 +53,7 @@ export function PortalReportante() {
   const [pasoActivo, setPasoActivo] = useState<PasoActivo>('identificacion');
   const [vistaActual, setVistaActual] = useState<VistaActual>('formulario');
   const [codigoExpedienteCreado, setCodigoExpedienteCreado] = useState<string | null>(null);
+  const [reporteSeleccionado, setReporteSeleccionado] = useState<MiReporte | null>(null);
   
   const [reporte, setReporte] = useState<DatosReporte>({
     foto: null,
@@ -303,12 +305,25 @@ export function PortalReportante() {
     }
 
     navigator.geolocation.getCurrentPosition(
-      (position) => {
+      async (position) => {
+        const { detectarDistritoAutomatico } = await import('../lib/distritos');
+
         setReporte(prev => ({
           ...prev,
           gpsLat: position.coords.latitude,
           gpsLon: position.coords.longitude,
         }));
+
+        // Detectar distrito automáticamente en background
+        try {
+          const deteccion = await detectarDistritoAutomatico(position.coords.latitude, position.coords.longitude);
+          setReporte(prev => ({
+            ...prev,
+            distrito: deteccion.distrito,
+          }));
+        } catch (err) {
+          console.warn('Error detectando distrito:', err);
+        }
       },
       (error) => {
         console.error('Error obteniendo ubicación:', error);
@@ -355,6 +370,22 @@ export function PortalReportante() {
         reportadoPor: identificacion.nombreCompleto || nombreManual || 'Anónimo',
         dniReportante: identificacion.dni,
         nombreReportante: identificacion.nombreCompleto || nombreManual,
+        // Incluir triaje completo si está disponible (sin tipoInfraestructura que ya está en el reporte)
+        triajeDiagnostico: reporte.analisis ? {
+          severidad: reporte.analisis.severidad,
+          tituloSugerido: reporte.analisis.tituloSugerido,
+          diagnosticoTecnico: reporte.analisis.diagnosticoTecnico,
+          maquinariaSugerida: reporte.analisis.maquinariaSugerida || [],
+          materialesSugeridos: reporte.analisis.materialesSugeridos || [],
+          costoEstimadoSoles: reporte.analisis.costoEstimadoSoles || 0,
+          cuadrillasRequeridas: reporte.analisis.cuadrillasRequeridas || 1,
+          poblacionAfectadaEstimada: reporte.analisis.poblacionAfectadaEstimada || 0,
+          riesgoColapso: reporte.analisis.riesgoColapso,
+          confianza: reporte.analisis.confianza,
+          modoAnalisis: reporte.analisis.modoAnalisis,
+          tipoInfraestructura: reporte.tipoInfraestructura || null,
+          esInfraestructuraValida: true,
+        } : undefined,
       };
 
       const resultado = await enviarReporte(nuevoReporte);
@@ -377,7 +408,7 @@ export function PortalReportante() {
   // RENDER: Paso 1 - Identificación por DNI
   if (pasoActivo === 'identificacion') {
     return (
-      <div className="min-h-screen bg-lienzo">
+      <div className="min-h-screen bg-lienzo overflow-y-auto pb-12">
         <div className="bg-superficie border-b border-borde px-4 py-3">
           <div className="max-w-6xl mx-auto flex items-center justify-between">
             <div>
@@ -477,7 +508,7 @@ export function PortalReportante() {
 
                       {identificacion.fuente === 'VERIFICACION_MANUAL' && (
                         <p className="text-xs text-ámbar-medio mt-2 flex items-center gap-1">
-                          <AlertTriangle size={14} strokeWidth={1.5} />
+                          <AlertCircle size={14} strokeWidth={1.5} />
                           Verificación manual (sin conexión)
                         </p>
                       )}
@@ -496,10 +527,10 @@ export function PortalReportante() {
                       <button
                         onClick={continuarAlFormulario}
                         disabled={identificacion.fuente === 'VERIFICACION_MANUAL' && !identificacion.nombreCompleto && !nombreManual.trim()}
-                        className="flex-1 flex items-center justify-center gap-2 px-6 py-3 bg-azul-acero text-white font-semibold rounded-md hover:bg-azul-acero/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                        className="flex-1 flex items-center justify-center gap-2 px-6 py-3 bg-aprobado text-white font-semibold rounded-md hover:bg-aprobado/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                       >
-                        Continuar a Registrar Daño
-                        <ChevronRight size={20} strokeWidth={GROSOR_TRAZO} />
+                        <CheckCircle2 size={18} strokeWidth={1.5} />
+                        Guardar e Iniciar Incidencia
                       </button>
                     </div>
                   ) : (
@@ -524,14 +555,35 @@ export function PortalReportante() {
             </div>
           </div>
         </div>
+
+        {/* Sticky footer con botones */}
+        <div className="fixed bottom-0 left-0 right-0 bg-white border-t border-borde px-4 py-3 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.05)] z-10">
+          <div className="max-w-2xl mx-auto flex justify-end gap-3">
+            {identificacion ? (
+              <button
+                onClick={limpiarFormulario}
+                className="px-4 py-2 text-sm border border-critico/30 rounded-md hover:bg-rojo-critico/10 transition-colors font-semibold text-rojo-critico"
+              >
+                Volver al Inicio
+              </button>
+            ) : (
+              <button
+                onClick={() => setDniInput('')}
+                className="px-4 py-2 text-sm border border-borde rounded-md hover:bg-gray-50 transition-colors font-semibold text-tinta-secundaria"
+              >
+                Limpiar
+              </button>
+            )}
+          </div>
+        </div>
       </div>
     );
   }
 
-  // RENDER: Paso 2 - Registro del Daño
+  // RENDER: Paso 2 - Registro de Incidencia
   if (pasoActivo === 'reporte') {
     return (
-      <div className="min-h-screen bg-lienzo">
+      <div className="min-h-screen bg-lienzo overflow-y-auto pb-12">
         {/* Barra compacta de identidad */}
         {identificacion && (
           <div className="bg-verde-esmeralda/5 border-b border-verde-esmeralda px-4 py-3">
@@ -570,7 +622,7 @@ export function PortalReportante() {
                     : 'border-transparent text-tinta-secundaria hover:text-tinta'
                 }`}
               >
-                Registrar Daño
+                Registrar Incidencia
               </button>
               <button
                 onClick={() => setVistaActual('mis-reportes')}
@@ -588,7 +640,7 @@ export function PortalReportante() {
               <div className="bg-superficie border border-borde rounded-lg p-8">
                 <div className="flex items-center gap-3 mb-6">
                   <Camera className="text-azul-acero" size={28} strokeWidth={GROSOR_TRAZO} />
-                  <h2 className="text-xl font-semibold text-tinta">Registro del Daño</h2>
+                  <h2 className="text-xl font-semibold text-tinta">Registro de Incidencia</h2>
                 </div>
 
                 {/* Fotografía */}
@@ -646,14 +698,49 @@ export function PortalReportante() {
                   )}
 
                   {reporte.analisis && !cargandoTriaje && (
-                    <div className="mt-4 bg-azul-acero/5 border border-azul-acero/20 rounded-lg p-4">
-                      <p className="text-sm font-semibold text-tinta mb-2">
-                        ✓ Análisis Técnico Completado
-                      </p>
-                      <p className="text-sm text-tinta-secundaria">
-                        <span className="font-semibold">Severidad:</span> {reporte.analisis.severidad}/5 • 
-                        <span className="font-semibold ml-2">Riesgo:</span> {reporte.analisis.riesgoColapso}
-                      </p>
+                    <div className="mt-4 bg-superficie border border-borde rounded-lg p-6">
+                      <h3 className="text-sm font-semibold text-tinta mb-4">Análisis Preliminar de la Imagen</h3>
+                      
+                      {reporte.analisis.tituloSugerido && (
+                        <p className="text-sm font-semibold text-tinta mb-3 italic">
+                          "{reporte.analisis.tituloSugerido}"
+                        </p>
+                      )}
+                      
+                      {reporte.analisis.diagnosticoTecnico && (
+                        <p className="text-sm text-tinta-secundaria mb-4 leading-relaxed">
+                          {reporte.analisis.diagnosticoTecnico}
+                        </p>
+                      )}
+                      
+                      {/* Badges con datos técnicos esenciales */}
+                      <div className="flex flex-wrap gap-2 mb-4">
+                        {reporte.analisis.severidad && (
+                          <div className="bg-tinta/5 border border-tinta/10 rounded px-3 py-1.5 inline-flex items-center gap-1">
+                            <span className="text-xs font-semibold text-tinta-secundaria">Severidad:</span>
+                            <code className="text-xs font-semibold text-tinta">{reporte.analisis.severidad}/5</code>
+                          </div>
+                        )}
+                        
+                        {reporte.analisis.riesgoColapso && (
+                          <div className={`border rounded px-3 py-1.5 inline-flex items-center gap-1 ${
+                            reporte.analisis.riesgoColapso === 'INMINENTE' ? 'bg-critico/5 border-critico/20' :
+                            reporte.analisis.riesgoColapso === 'ALTO' ? 'bg-medio/5 border-medio/20' :
+                            reporte.analisis.riesgoColapso === 'MODERADO' ? 'bg-moderado/5 border-moderado/20' :
+                            'bg-tinta/5 border-tinta/10'
+                          }`}>
+                            <span className="text-xs font-semibold text-tinta-secundaria">Riesgo:</span>
+                            <code className="text-xs font-semibold text-tinta">{reporte.analisis.riesgoColapso}</code>
+                          </div>
+                        )}
+                        
+                        {reporte.analisis.tipoInfraestructura && (
+                          <div className="bg-infra/5 border border-infra/20 rounded px-3 py-1.5 inline-flex items-center gap-1">
+                            <span className="text-xs font-semibold text-tinta-secundaria">Tipo:</span>
+                            <code className="text-xs font-semibold text-tinta">{reporte.analisis.tipoInfraestructura}</code>
+                          </div>
+                        )}
+                      </div>
                     </div>
                   )}
                 </div>
@@ -748,7 +835,7 @@ export function PortalReportante() {
                 <div className="flex gap-4">
                   <button
                     onClick={() => setPasoActivo('identificacion')}
-                    className="px-6 py-3 border border-borde rounded-md hover:bg-gray-50 transition-colors font-semibold"
+                    className="px-6 py-3 border border-critico/30 rounded-md hover:bg-rojo-critico/10 transition-colors font-semibold text-rojo-critico"
                   >
                     Cancelar
                   </button>
@@ -756,15 +843,18 @@ export function PortalReportante() {
                   <button
                     onClick={enviarReporteFinal}
                     disabled={!reporte.foto || !reporte.tipoInfraestructura || (!reporte.gpsLat && !reporte.puntoReferencia) || enviandoReporte}
-                    className="flex-1 flex items-center justify-center gap-2 px-6 py-3 bg-azul-acero text-white font-semibold rounded-md hover:bg-azul-acero/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="flex-1 flex items-center justify-center gap-2 px-6 py-3 bg-aprobado text-white font-semibold rounded-md hover:bg-aprobado/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {enviandoReporte ? (
                       <>
                         <Loader2 size={20} className="animate-spin" />
-                        Enviando...
+                        Guardando...
                       </>
                     ) : (
-                      'Enviar Reporte de Daño'
+                      <span className="flex items-center gap-2">
+                        <CheckCircle2 size={18} strokeWidth={1.5} />
+                        Guardar Incidencia
+                      </span>
                     )}
                   </button>
                 </div>
@@ -782,7 +872,11 @@ export function PortalReportante() {
                 ) : (
                   <div className="space-y-4">
                     {misReportes.map((r) => (
-                      <div key={r.codigoExpediente} className="border border-borde rounded-lg p-4 hover:bg-gray-50 transition-colors">
+                      <button
+                        key={r.codigoExpediente}
+                        onClick={() => setReporteSeleccionado(r)}
+                        className="w-full border border-borde rounded-lg p-4 hover:bg-gray-50 hover:border-azul-acero/40 transition-colors text-left"
+                      >
                         <div className="flex items-start justify-between mb-2">
                           <div>
                             <p className="font-mono font-semibold text-azul-acero">{r.codigoExpediente}</p>
@@ -791,10 +885,10 @@ export function PortalReportante() {
                             </p>
                           </div>
                           
-                          <span className={`px-3 py-1 text-xs font-semibold rounded-full ${
-                            r.estado === 'RECUPERADO' ? 'bg-verde-esmeralda/10 text-verde-esmeralda' :
-                            r.estado === 'EN_REPARACION' ? 'bg-azul-acero/10 text-azul-acero' :
-                            r.estado === 'APROBADO_PLAN' ? 'bg-ámbar-medio/10 text-ámbar-medio' :
+                          <span className={`px-3 py-1 text-xs font-semibold rounded-full flex-shrink-0 ${
+                            r.estado === 'RECUPERADO' ? 'bg-aprobado/10 text-aprobado' :
+                            r.estado === 'EN_REPARACION' ? 'bg-infra/10 text-infra' :
+                            r.estado === 'APROBADO_PLAN' ? 'bg-medio/10 text-medio' :
                             'bg-gray-100 text-tinta-secundaria'
                           }`}>
                             {r.estado.replace('_', ' ')}
@@ -805,7 +899,7 @@ export function PortalReportante() {
                         <p className="text-xs text-tinta-secundaria font-mono">
                           {new Date(r.creadoEn).toLocaleDateString('es-PE')}
                         </p>
-                      </div>
+                      </button>
                     ))}
                   </div>
                 )}
@@ -893,5 +987,15 @@ export function PortalReportante() {
     );
   }
 
-  return null;
+  return (
+    <>
+      {/* Modal de Detalle del Reporte */}
+      {reporteSeleccionado && (
+        <DetalleReporteCiudadano
+          reporte={reporteSeleccionado}
+          onCerrar={() => setReporteSeleccionado(null)}
+        />
+      )}
+    </>
+  );
 }

@@ -344,6 +344,33 @@ describe("API - InfraAlerta SysInfo", () => {
       }
     });
 
+    it("acepta foto como fotoBase64 + mimeType (formato del cliente)", async () => {
+      dniCounter += 2;
+      const { status, data } = await http("/api/incidentes", {
+        method: "POST",
+        body: {
+          clientId: randomUUID(),
+          tipoInfraestructura: "PUENTE",
+          gpsLat: BASE_LAT - 0.05,
+          gpsLon: BASE_LON,
+          distrito: "Túcume",
+          descripcion: "Test fotoBase64",
+          dniReportante: String(dniCounter).padStart(8, "0"),
+          fotoBase64: PNG_1X1,
+          mimeType: "image/png",
+          triajeDiagnostico: triajeBase()
+        }
+      });
+      assert.equal(status, 201, `Got ${status}, data: ${JSON.stringify(data)}`);
+      assert.equal(data.fusionado, false);
+      
+      // Verificar que se guardó correctamente como data URL
+      const detalle = await http(`/api/incidentes/${data.incidente.id}`);
+      assert.match(detalle.data.reportesCiudadanos[0].fotoUrl, /^data:image\/png;base64,/);
+      
+      if (data.incidente.id) incidentesCreados.add(data.incidente.id);
+    });
+
     it("sin triaje del cliente, el servidor triaja con la descripción", async () => {
       const { status, data } = await crearReporte({
         gpsLat: BASE_LAT - 0.04,

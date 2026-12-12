@@ -22,18 +22,14 @@ const MapaOperaciones = lazy(() => import('./MapaOperaciones').then((m) => ({ de
 type VistaMovil = 'mapa' | 'panel';
 type Modal = null | 'reporte' | 'login';
 
+/** Contenedor: Guardia de Autenticación */
 export function CentroOperaciones() {
-  const datos = useDatos();
   const sesion = useSesion();
-  const { recargar } = datos;
-  const conexion = useConexion(useCallback(() => void recargar(), [recargar]));
-
   const [validandoToken, setValidandoToken] = useState(true);
 
   // Validar token al cargar
   useEffect(() => {
     if (!sesion.usuario) {
-      // Sin usuario: redirigir a login
       setValidandoToken(false);
       return;
     }
@@ -65,7 +61,18 @@ export function CentroOperaciones() {
     );
   }
 
-  // Si hay usuario y es coordinador, mostrar centro
+  // Si hay usuario y es coordinador, mostrar panel
+  return <PanelCentroOperaciones />;
+}
+
+/** Panel Operativo: Mapa + Triaje + Simulador (SOLO con usuario autenticado) */
+function PanelCentroOperaciones() {
+  // Todos los hooks declarados al inicio, ANTES de cualquier return
+  const datos = useDatos();
+  const sesion = useSesion();
+  const { recargar } = datos;
+  const conexion = useConexion(useCallback(() => void recargar(), [recargar]));
+
   const [distrito, setDistrito] = useState<FiltroDistrito>('Todos');
   const [pestana, setPestana] = useState<Pestana>('triaje');
   const [vistaMovil, setVistaMovil] = useState<VistaMovil>('mapa');

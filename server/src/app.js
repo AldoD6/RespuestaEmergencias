@@ -73,15 +73,21 @@ const fotoUrlSchema = z
   });
 
 const reporteSchema = z.object({
-  clientId: z.string().uuid().optional(),
+  clientId: z.string().optional(),
   tipoInfraestructura: z.enum(TIPOS_INCIDENTE),
-  gpsLat: z.number().min(-90).max(90),
-  gpsLon: z.number().min(-180).max(180),
+  gpsLat: z.number().min(-90).max(90).optional(),
+  gpsLon: z.number().min(-180).max(180).optional(),
+  latitud: z.number().min(-90).max(90).optional(),
+  longitud: z.number().min(-180).max(180).optional(),
   fotoUrl: fotoUrlSchema.optional(),
+  fotoBase64: z.string().max(900_000).optional(),
+  mimeType: z.string().default("image/jpeg").optional(),
   descripcion: z.string().max(1000).optional().default(""),
+  direccionReferencia: z.string().max(500).optional().default(""),
   distrito: z.string().min(1).max(60).optional().default("Lambayeque"),
   dniReportante: z.string().optional(),
   nombreReportante: z.string().max(200).optional(),
+  reportadoPor: z.string().max(200).optional(),
   triajeDiagnostico: z
     .object({
       severidad: z.number().min(1).max(5),
@@ -402,7 +408,29 @@ export function createApp() {
       if (!parsed.success) {
         return res.status(400).json({ error: "Datos inválidos", details: parsed.error.issues });
       }
-      const datos = parsed.data;
+      let datos = parsed.data;
+
+      // Convertir fotoBase64 + mimeType a fotoUrl si no hay fotoUrl
+      if (!datos.fotoUrl && datos.fotoBase64) {
+        const mimeType = datos.mimeType || "image/jpeg";
+        datos.fotoUrl = `data:${mimeType};base64,${datos.fotoBase64}`;
+      }
+
+      // Normalizar campos de coordenadas (latitud/longitud -> gpsLat/gpsLon)
+      if (!datos.gpsLat && datos.latitud !== undefined) {
+        datos.gpsLat = datos.latitud;
+      }
+      if (!datos.gpsLon && datos.longitud !== undefined) {
+        datos.gpsLon = datos.longitud;
+      }
+
+      // Validar que tenemos coordenadas
+      if (datos.gpsLat === undefined || datos.gpsLon === undefined) {
+        return res.status(400).json({ 
+          error: "Datos inválidos", 
+          details: "Se requieren coordenadas GPS (gpsLat/gpsLon o latitud/longitud)" 
+        });
+      }
 
       // === VALIDACIÓN 1: DNI Peruano (requerido para nuevos reportes) ===
       if (!datos.dniReportante || !validarDniPeruano(datos.dniReportante)) {
