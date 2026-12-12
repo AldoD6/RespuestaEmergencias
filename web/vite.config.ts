@@ -27,7 +27,12 @@ export default defineConfig(({ mode }) => {
           runtimeCaching: [
             {
               // Datos de la API (solo GET): red primero, copia local si no hay conexión.
-              urlPattern: ({ url }) => url.pathname.startsWith('/api/') && !url.pathname.startsWith('/api/auth'),
+              // Quedan fuera auth y /api/ciudadano (cuota y "Mis Reportes" cambian con cada envío:
+              // una copia vieja serviría un historial desactualizado o vacío).
+              urlPattern: ({ url }) =>
+                url.pathname.startsWith('/api/') &&
+                !url.pathname.startsWith('/api/auth') &&
+                !url.pathname.startsWith('/api/ciudadano'),
               handler: 'NetworkFirst',
               options: { cacheName: 'api', networkTimeoutSeconds: 5 },
             },

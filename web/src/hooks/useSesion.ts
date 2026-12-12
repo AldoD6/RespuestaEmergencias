@@ -38,8 +38,10 @@ export function useSesion() {
   }, []);
 
   const salir = useCallback(() => {
+    // Limpieza completa de sesión
     cerrarSesion();
     setUsuario(null);
+    // Renderiza inmediatamente el login sin recargar
   }, []);
 
   return { usuario, esCoordinador: usuario?.rol === 'coordinador', entrar, salir };

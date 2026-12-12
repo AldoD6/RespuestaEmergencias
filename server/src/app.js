@@ -343,7 +343,9 @@ export function createApp() {
       const incidente = await prisma.incidenteDano.findUnique({
         where: { id: req.params.id },
         include: {
-          reportesCiudadanos: { orderBy: { createdAt: "asc" } },
+          reportesCiudadanos: { 
+            orderBy: { createdAt: "desc" } // Más reciente primero
+          },
           planRecuperacion: true
         }
       });
@@ -352,9 +354,22 @@ export function createApp() {
         return res.status(404).json({ error: "Incidente no encontrado" });
       }
 
+      // Enmascarar DNI si no es coordinador autenticado
+      const esCoordinador = req.user && req.user.rol === "coordinador";
+      const reportesCiudadanos = incidente.reportesCiudadanos.map((r) => ({
+        ...r,
+        dniReportante: esCoordinador 
+          ? r.dniReportante 
+          : r.dniReportante 
+            ? `${r.dniReportante.slice(0, 2)}${"*".repeat(r.dniReportante.length - 4)}${r.dniReportante.slice(-2)}`
+            : null
+      }));
+
       res.json({
         ...incidente,
-        infraestructurasCercanas: incidente.metadata?.infraestructura_cercana_500m || []
+        reportesCiudadanos,
+        infraestructurasCercanas: incidente.metadata?.infraestructura_cercana_500m || [],
+        desgloseCriticidad: incidente.metadata?.desglose_criticidad || null
       });
     })
   );
@@ -513,11 +528,15 @@ export function createApp() {
 
       triaje = normalizarTriaje(triaje);
 
+      // Datos del reporte que "Mis Reportes" muestra (no hay columnas propias; viven en el JSON).
       const metadataTriaje = {
         modoAnalisis: triaje.modoAnalisis ?? null,
         confianza: triaje.confianza ?? null,
         riesgoColapso: triaje.riesgoColapso ?? null,
-        tituloSugerido: triaje.tituloSugerido ?? null
+        tituloSugerido: triaje.tituloSugerido ?? null,
+        diagnosticoTecnico: triaje.diagnosticoTecnico ?? null,
+        direccionReferencia: datos.direccionReferencia?.trim() || null,
+        descripcion: datos.descripcion?.trim() || null
       };
 
       const cercana = await infraestructuraCercanaA(datos.gpsLat, datos.gpsLon);
@@ -820,6 +839,9 @@ export function createApp() {
       const LIMITE_24H = 4;
       const restantes = Math.max(0, LIMITE_24H - reportes24h);
 
+      // La cuota cambia con cada reporte: nunca debe servirse desde caché.
+      res.set("Cache-Control", "no-store");
+
       // 2. Buscar en caché Neon primero
       let ciudadano = await prisma.ciudadanoVerificado.findUnique({
         where: { dni }
@@ -897,9 +919,17 @@ export function createApp() {
         return res.status(400).json({ error: "DNI inválido" });
       }
 
+      // Un elemento por reporte enviado por este DNI (si dos se fusionaron en un mismo
+      // incidente, ambos aparecen con el mismo expediente). El estado es el actual del incidente.
       const reportes = await prisma.reporteCiudadano.findMany({
         where: { dniReportante: dni },
-        include: {
+        select: {
+          id: true,
+          fotoUrl: true,
+          gpsLat: true,
+          gpsLon: true,
+          metadata_triaje: true,
+          createdAt: true,
           incidente: {
             select: {
               id: true,
@@ -907,11 +937,10 @@ export function createApp() {
               estado: true,
               severidad: true,
               indiceCriticidad: true,
+              diagnostico: true,
               distrito: true,
-              gpsLat: true,
-              gpsLon: true,
               metadata: true,
-              createdAt: true
+              updatedAt: true
             }
           }
         },
@@ -919,20 +948,35 @@ export function createApp() {
         take: 50 // Limitar a últimos 50 reportes
       });
 
-      const resultado = reportes.map(r => ({
-        codigoExpediente: r.incidente.metadata?.codigo_expediente || `INC-${r.incidente.id.slice(0, 8).toUpperCase()}`,
-        titulo: `${r.incidente.tipoInfraestructura.replace('_', ' ')} - ${r.incidente.distrito}`,
-        tipoInfraestructura: r.incidente.tipoInfraestructura,
-        estado: r.incidente.estado,
-        severidad: r.incidente.severidad,
-        indiceCriticidad: r.incidente.indiceCriticidad,
-        gpsLat: r.incidente.gpsLat,
-        gpsLon: r.incidente.gpsLon,
-        distrito: r.incidente.distrito,
-        direccionReferencia: `${r.incidente.distrito} (${r.incidente.gpsLat.toFixed(4)}, ${r.incidente.gpsLon.toFixed(4)})`,
-        creadoEn: r.createdAt.toISOString()
-      }));
+      const resultado = reportes.map((r) => {
+        const incidente = r.incidente;
+        const meta = r.metadata_triaje ?? {};
+        return {
+          id: r.id,
+          codigoExpediente: incidente.metadata?.codigo_expediente || `INC-${incidente.id.slice(0, 8).toUpperCase()}`,
+          titulo:
+            meta.tituloSugerido ||
+            incidente.metadata?.titulo ||
+            `${incidente.tipoInfraestructura.replace("_", " ")} - ${incidente.distrito}`,
+          tipoInfraestructura: incidente.tipoInfraestructura,
+          estado: incidente.estado,
+          severidad: incidente.severidad,
+          indiceCriticidad: incidente.indiceCriticidad,
+          // Ubicación que marcó el ciudadano (el incidente conserva la del primer reporte fusionado).
+          gpsLat: r.gpsLat,
+          gpsLon: r.gpsLon,
+          distrito: incidente.distrito,
+          direccionReferencia:
+            meta.direccionReferencia || `${incidente.distrito} (${r.gpsLat.toFixed(4)}, ${r.gpsLon.toFixed(4)})`,
+          fotoUrl: r.fotoUrl || "",
+          diagnosticoIa: meta.diagnosticoTecnico || incidente.diagnostico || "",
+          creadoEn: r.createdAt.toISOString(),
+          actualizadoEn: incidente.updatedAt.toISOString()
+        };
+      });
 
+      // Datos personales y cambiantes: nunca desde caché del navegador, del service worker o de un CDN.
+      res.set("Cache-Control", "no-store");
       res.json(resultado);
     })
   );

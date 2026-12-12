@@ -76,13 +76,27 @@ export async function contarPendientes(): Promise<number> {
   return bd ? bd.count(ALMACEN) : memoria.size;
 }
 
-/** Envía el reporte; si no hay red, lo deja en la cola. Lanza ApiError si el servidor lo rechaza. */
+/** Reportes aún no enviados de un DNI, del más reciente al más antiguo. */
+export async function listarPendientes(dni: string): Promise<ReporteEnCola[]> {
+  const todos = await listar();
+  return todos.filter((r) => r.dniReportante === dni).reverse();
+}
+
+/** El servidor respondió 429 por la cuota de 4 reportes cada 24 h (no por saturación). */
+const esLimiteDiario = (e: unknown): boolean =>
+  e instanceof ApiError && e.status === 429 && /l[ií]mite diario/i.test(e.message);
+
+/**
+ * Envía el reporte; si no hay red, lo deja en la cola. Lanza ApiError si el servidor lo rechaza,
+ * incluida la cuota diaria: encolar un reporte que el servidor ya dijo que no aceptará hoy
+ * lo dejaría atascado y a la vista como "pendiente" sin que pueda enviarse.
+ */
 export async function enviarReporte(reporte: NuevoReporte): Promise<ResultadoEnvio> {
   try {
     const respuesta = await crearIncidente(reporte);
     return { estado: 'enviado', respuesta };
   } catch (e) {
-    if (!esErrorTransitorio(e)) throw e;
+    if (!esErrorTransitorio(e) || esLimiteDiario(e)) throw e;
     await guardar({ ...reporte, encoladoEn: new Date().toISOString() });
     return { estado: 'en_cola' };
   }
@@ -107,6 +121,8 @@ export function sincronizarCola(): Promise<ResultadoSincronizacion> {
           if (e instanceof ApiError && !esErrorTransitorio(e)) {
             await eliminar(reporte.clientId);
             rechazados++;
+          } else if (esLimiteDiario(e)) {
+            continue; // ese DNI agotó su cuota: se conserva y no frena los reportes de otros DNI
           } else {
             break; // sin red o servidor caído: se reintenta luego
           }

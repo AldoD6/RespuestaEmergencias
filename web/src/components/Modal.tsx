@@ -5,6 +5,8 @@ import { GROSOR_TRAZO } from '../lib/iconos';
 interface Props {
   titulo: string;
   onCerrar: () => void;
+  /** `amplio` (720 px) para contenido extenso, como el seguimiento de un reporte. */
+  ancho?: 'normal' | 'amplio';
   children: ReactNode;
 }
 
@@ -12,7 +14,7 @@ const FOCALIZABLES =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /** Diálogo modal: Escape cierra, Tab queda dentro del diálogo y el foco vuelve al disparador. */
-export function Modal({ titulo, onCerrar, children }: Props) {
+export function Modal({ titulo, onCerrar, ancho = 'normal', children }: Props) {
   const idTitulo = useId();
   const caja = useRef<HTMLDivElement>(null);
   const alCerrar = useRef(onCerrar);
@@ -21,7 +23,8 @@ export function Modal({ titulo, onCerrar, children }: Props) {
   useEffect(() => {
     const previo = document.activeElement as HTMLElement | null;
     const el = caja.current;
-    el?.querySelector<HTMLElement>('[data-autofocus]')?.focus() ?? el?.focus();
+    // focus() devuelve undefined: hay que elegir el destino antes, no encadenar con `??`.
+    (el?.querySelector<HTMLElement>('[data-autofocus]') ?? el)?.focus();
 
     const alTeclear = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -61,7 +64,9 @@ export function Modal({ titulo, onCerrar, children }: Props) {
         aria-modal="true"
         aria-labelledby={idTitulo}
         tabIndex={-1}
-        className="flex max-h-[92dvh] w-full max-w-[480px] flex-col rounded-t-lg border border-borde bg-superficie sm:rounded-lg"
+        className={`flex max-h-[92dvh] w-full flex-col rounded-t-lg border border-borde bg-superficie sm:rounded-lg ${
+          ancho === 'amplio' ? 'max-w-[720px]' : 'max-w-[480px]'
+        }`}
       >
         <div className="flex items-center justify-between border-b border-borde px-6 py-4">
           <h2 id={idTitulo} className="text-[20px] font-semibold leading-tight">

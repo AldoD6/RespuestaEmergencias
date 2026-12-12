@@ -144,6 +144,11 @@ export interface ReporteCiudadano {
   estadoSincronizacion: string;
   metadata_triaje: MetadataTriajeReporte;
   createdAt: string;
+  /** Campos adicionales para trazabilidad */
+  dniReportante?: string | null;
+  reportadoPor?: string | null;
+  descripcion?: string | null;
+  origenOffline?: boolean;
 }
 
 export interface ObraDelPlan {

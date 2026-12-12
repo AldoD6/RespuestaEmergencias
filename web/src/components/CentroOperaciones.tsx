@@ -141,7 +141,7 @@ function PanelCentroOperaciones() {
   };
 
   return (
-    <div className="flex h-dvh flex-col bg-lienzo text-tinta">
+    <div className="h-dvh w-full overflow-hidden flex flex-col bg-[#F4F5F7]">
       <BarraSuperior
         resumen={datos.resumen}
         usuario={sesion.usuario}
@@ -160,9 +160,13 @@ function PanelCentroOperaciones() {
         </div>
       )}
 
-      <main className="no-imprimir grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)] lg:grid-cols-[64%_36%]">
-        <section aria-label="Mapa de operaciones" className={`${vistaMovil === 'mapa' ? 'block' : 'hidden'} min-h-0 lg:block`}>
-          <Suspense fallback={<div className="grid h-full place-items-center text-sm text-tinta-2">Cargando mapa…</div>}>
+      <main className="no-imprimir flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+        {/* Mapa: 100% alto y ancho en desktop, pantalla completa en móvil cuando activo */}
+        <section 
+          aria-label="Mapa de operaciones" 
+          className={`${vistaMovil === 'mapa' ? 'flex' : 'hidden'} lg:flex flex-1 h-full min-w-0 relative`}
+        >
+          <Suspense fallback={<div className="grid h-full w-full place-items-center text-sm text-tinta-2">Cargando mapa…</div>}>
             <MapaOperaciones
               incidentes={incidentesVisibles}
               infraestructura={infraestructuraVisible}
@@ -176,9 +180,10 @@ function PanelCentroOperaciones() {
           </Suspense>
         </section>
 
+        {/* Panel lateral: ancho fijo en desktop, scroll interno, pantalla completa en móvil cuando activo */}
         <aside
           aria-label="Panel operativo"
-          className={`${vistaMovil === 'panel' ? 'block' : 'hidden'} min-h-0 border-l border-borde lg:block`}
+          className={`${vistaMovil === 'panel' ? 'flex' : 'hidden'} lg:flex w-full lg:w-[420px] xl:w-[460px] h-full shrink-0 border-l border-slate-200 bg-white flex-col overflow-hidden`}
         >
           <PanelOperativo pestana={pestana} onPestana={setPestana} totalIncidentes={incidentesVisibles.length}>
             {pestana === 'triaje' ? (
@@ -216,6 +221,7 @@ function PanelCentroOperaciones() {
         </aside>
       </main>
 
+      {/* Navegación móvil: fija abajo */}
       <nav aria-label="Vista" className="no-imprimir flex shrink-0 border-t border-borde bg-superficie pb-[env(safe-area-inset-bottom)] lg:hidden">
         {(
           [

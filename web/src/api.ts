@@ -137,7 +137,13 @@ async function solicitar<T>(ruta: string, opciones: OpcionesSolicitud = {}): Pro
     const detalles = datos.detalles || datos.details;
     throw new ApiError(res.status, datos.error ?? 'Error de red', detalles);
   }
-  return (res.status === 204 ? undefined : await res.json()) as T;
+  if (res.status === 204) return undefined as T;
+  try {
+    return (await res.json()) as T;
+  } catch {
+    // 200 con un cuerpo que no es JSON (p. ej. la página index.html de un despliegue sin /api).
+    throw new ApiError(502, 'Respuesta inválida del servidor');
+  }
 }
 
 // ───────── Endpoints ─────────
@@ -188,10 +194,14 @@ export interface ConsultaDniRespuesta {
   };
 }
 
+/** Elemento de GET /api/ciudadano/mis-reportes/:dni (la respuesta es un arreglo de estos). */
 export interface MiReporte {
+  /** Id del reporte ciudadano (único; el expediente puede repetirse si dos reportes se fusionaron). */
+  id: string;
   codigoExpediente: string;
   titulo: string;
   tipoInfraestructura: TipoIncidente;
+  /** Estado actual del incidente. */
   estado: EstadoIncidente;
   severidad: number;
   indiceCriticidad: number;
@@ -199,11 +209,19 @@ export interface MiReporte {
   gpsLon: number;
   distrito: string;
   direccionReferencia: string;
+  /** Data URL o URL http(s); cadena vacía si el reporte no tiene fotografía. */
+  fotoUrl: string;
+  diagnosticoIa: string;
   creadoEn: string;
+  actualizadoEn: string;
 }
 
 export const consultarDni = (dni: string, signal?: AbortSignal) =>
   solicitar<ConsultaDniRespuesta>(`/ciudadano/dni/${encodeURIComponent(dni)}`, { signal, sinToken: true });
 
-export const obtenerMisReportes = (dni: string, signal?: AbortSignal) =>
-  solicitar<MiReporte[]>(`/ciudadano/mis-reportes/${encodeURIComponent(dni)}`, { signal, sinToken: true });
+export async function obtenerMisReportes(dni: string, signal?: AbortSignal): Promise<MiReporte[]> {
+  const lista = await solicitar<unknown>(`/ciudadano/mis-reportes/${encodeURIComponent(dni)}`, { signal, sinToken: true });
+  // Si algo intermedio devuelve HTML o un objeto, es un fallo y no "cero reportes".
+  if (!Array.isArray(lista)) throw new ApiError(502, 'Respuesta inesperada del servidor al consultar tus reportes');
+  return lista as MiReporte[];
+}

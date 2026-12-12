@@ -24,6 +24,7 @@
   body,
   #root {
     height: 100%;
+    overflow: hidden; /* Evita scrollbar en la raíz */
   }
   html {
     color-scheme: light;
@@ -166,6 +167,23 @@ input[type='range'] {
 }
 .mk-infra.cercana {
   box-shadow: 0 0 0 2.5px var(--color-tinta);
+}
+
+/* Marcador arrastrable de la ubicación del daño (mini-mapa del Portal del Reportante). */
+.mk-ubicacion {
+  box-sizing: border-box;
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  border: 2.5px solid var(--color-critico);
+  background: #fff;
+  cursor: grab;
+}
+.leaflet-dragging .mk-ubicacion {
+  cursor: grabbing;
 }
 
 /* ───────── Impresión: solo la ficha técnica ───────── */

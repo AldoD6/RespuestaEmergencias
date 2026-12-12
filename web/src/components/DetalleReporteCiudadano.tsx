@@ -1,196 +1,258 @@
-// Vista de Detalle del Reporte - Ciudadano
-// Muestra información completa con línea de tiempo de estados
+// Seguimiento de un reporte del ciudadano: fotografía, datos, línea de tiempo de los 5 estados,
+// diagnóstico técnico y ubicación. Todo viene de la lista de "Mis Reportes" (no hay otra consulta),
+// así que se abre al instante.
 
-import { X, MapPin, ExternalLink } from 'lucide-react';
-import { type MiReporte } from '../api';
+import { useState, type ReactNode } from 'react';
+import { Check, ExternalLink, Maximize2, MapPin, WifiOff } from 'lucide-react';
+import { ESTADOS_INCIDENTE, type EstadoIncidente } from '../types/dominio';
+import { ETIQUETA_ESTADO, ETIQUETA_TIPO_INCIDENTE, formatearPuntaje } from '../lib/formato';
+import { etiquetaZonaHoraria, formatearFechaYHora } from '../lib/fechas';
+import { GROSOR_TRAZO } from '../lib/iconos';
+import type { ReporteVista } from '../lib/misReportes';
+import { InsigniaEstado } from './Insignias';
+import { Modal } from './Modal';
+import { VisorFotoModal } from './VisorFotoModal';
 
-const ESTADOS_TIMELINE = [
-  { estado: 'REPORTADO', label: 'Reportado', descripcion: 'Tu reporte ha sido recibido' },
-  { estado: 'EN_EVALUACION', label: 'En Evaluación', descripcion: 'El equipo técnico está analizando' },
-  { estado: 'APROBADO_PLAN', label: 'Aprobado en Plan', descripcion: 'Se ha incluido en el plan de recuperación' },
-  { estado: 'EN_REPARACION', label: 'En Reparación', descripcion: 'Las cuadrillas están trabajando' },
-  { estado: 'RECUPERADO', label: 'Recuperado', descripcion: 'La infraestructura ha sido reparada' },
-];
+const DESCRIPCION_ESTADO: Record<EstadoIncidente, string> = {
+  REPORTADO: 'Recibimos tu reporte y quedó registrado con su código de expediente.',
+  EN_EVALUACION: 'El equipo técnico municipal está revisando el daño y definiendo su prioridad.',
+  APROBADO_PLAN: 'La obra fue incluida en el plan de recuperación.',
+  EN_REPARACION: 'Las cuadrillas están trabajando en el lugar.',
+  RECUPERADO: 'La infraestructura fue reparada y vuelve a estar en servicio.',
+};
 
-interface DetalleReporteCiudadanoProps {
-  reporte: MiReporte;
+// Clases literales para que Tailwind las detecte.
+const BORDE_SEVERIDAD = (severidad: number) =>
+  severidad >= 4 ? 'border-critico' : severidad >= 2 ? 'border-medio' : 'border-moderado';
+const PUNTO_SEVERIDAD = (severidad: number) =>
+  severidad >= 4 ? 'bg-critico' : severidad >= 2 ? 'bg-medio' : 'bg-moderado';
+
+function Dato({ titulo, children }: { titulo: string; children: ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-xs font-semibold text-tinta-2">{titulo}</dt>
+      <dd className="mt-0.5 text-sm">{children}</dd>
+    </div>
+  );
+}
+
+const fechaLima = (iso: string) => (
+  <>
+    <span className="num">{formatearFechaYHora(iso)}</span> <span className="text-xs text-tinta-2">{etiquetaZonaHoraria()}</span>
+  </>
+);
+
+interface Props {
+  reporte: ReporteVista;
   onCerrar: () => void;
 }
 
-export function DetalleReporteCiudadano({ reporte, onCerrar }: DetalleReporteCiudadanoProps) {
-  // Encontrar índice del estado actual
-  const indiceEstadoActual = ESTADOS_TIMELINE.findIndex(e => e.estado === reporte.estado);
+export function DetalleReporteCiudadano({ reporte, onCerrar }: Props) {
+  const [visorAbierto, setVisorAbierto] = useState(false);
 
-  // Formatter para fechas en zona horaria de Perú
-  const formatearFecha = (fecha: string | Date) => {
-    const date = typeof fecha === 'string' ? new Date(fecha) : fecha;
-    return new Intl.DateTimeFormat('es-PE', {
-      weekday: 'short',
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      timeZone: 'America/Lima',
-    }).format(date);
-  };
-
-  const mapearTipoInfraestructura = (tipo: string) => {
-    const mapeo: Record<string, string> = {
-      'VIA': 'Vía / Pista',
-      'PUENTE': 'Puente',
-      'DRENAJE': 'Drenaje / Alcantarillado',
-      'RED_ELECTRICA': 'Red Eléctrica / Poste',
-      'AGUA_POTABLE': 'Agua Potable / Tubería',
-      'ESTABLECIMIENTO_PUBLICO': 'Establecimiento Público',
-    };
-    return mapeo[tipo] || tipo;
-  };
+  // Un reporte pendiente aún no existe en el servidor: ningún paso de la línea de tiempo está cumplido.
+  const indiceActual = reporte.pendiente ? -1 : ESTADOS_INCIDENTE.indexOf(reporte.estado);
+  const recuperado = reporte.estado === 'RECUPERADO' && !reporte.pendiente;
+  const tieneSeveridad = reporte.severidad > 0;
+  const enlaceMapa = `https://www.google.com/maps/search/?api=1&query=${reporte.gpsLat},${reporte.gpsLon}`;
 
   return (
     <>
-      {/* Modal de Detalle */}
-      <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4 overflow-y-auto">
-        <div className="bg-white rounded-lg max-w-2xl w-full my-8 shadow-lg">
-          {/* Encabezado */}
-          <div className="bg-azul-acero/5 border-b border-borde px-6 py-4 flex items-center justify-between">
-            <div>
-              <h2 className="text-xl font-semibold text-tinta">Detalle del Reporte</h2>
-              <p className="text-sm text-tinta-secundaria">Expediente: <code className="font-mono">{reporte.codigoExpediente}</code></p>
+      <Modal
+        titulo="Seguimiento del reporte"
+        ancho="amplio"
+        // Con la foto ampliada, Escape y el clic fuera solo cierran el visor.
+        onCerrar={() => {
+          if (!visorAbierto) onCerrar();
+        }}
+      >
+        <div className="space-y-6">
+          {reporte.pendiente && (
+            <div role="status" className="flex items-start gap-2.5 rounded-md border border-medio p-3 text-sm">
+              <WifiOff size={18} strokeWidth={GROSOR_TRAZO} className="mt-px shrink-0 text-medio" aria-hidden="true" />
+              <p>
+                Este reporte quedó guardado en tu dispositivo y todavía no llegó al servidor. Se enviará automáticamente
+                cuando vuelva la conexión y recibirá su código de expediente.
+              </p>
             </div>
+          )}
+
+          {/* Fotografía */}
+          {reporte.fotoUrl ? (
             <button
-              onClick={onCerrar}
-              className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
-              aria-label="Cerrar"
+              type="button"
+              data-autofocus
+              onClick={() => setVisorAbierto(true)}
+              aria-label="Ampliar la fotografía del reporte a pantalla completa"
+              className="group relative block w-full overflow-hidden rounded-md border border-borde bg-lienzo"
             >
-              <X size={20} className="text-tinta-secundaria" />
+              <img
+                src={reporte.fotoUrl}
+                alt={`Fotografía del reporte${reporte.codigoExpediente ? ` ${reporte.codigoExpediente}` : ''}`}
+                className="h-56 w-full object-cover sm:h-72"
+              />
+              <span className="absolute bottom-2 right-2 flex h-8 items-center gap-1.5 rounded-md border border-borde bg-superficie px-2.5 text-xs font-semibold">
+                <Maximize2 size={14} strokeWidth={GROSOR_TRAZO} aria-hidden="true" />
+                Ver completa
+              </span>
             </button>
-          </div>
-
-          {/* Contenido scrolleable */}
-          <div className="p-6 overflow-y-auto max-h-[calc(100vh-200px)] space-y-6">
-            {/* Metadatos básicos */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <p className="text-xs text-tinta-secundaria font-semibold mb-1">Distrito</p>
-                <p className="text-sm text-tinta">{reporte.distrito}</p>
-              </div>
-              <div>
-                <p className="text-xs text-tinta-secundaria font-semibold mb-1">Tipo de Infraestructura</p>
-                <p className="text-sm text-tinta">{mapearTipoInfraestructura(reporte.tipoInfraestructura)}</p>
-              </div>
-              <div>
-                <p className="text-xs text-tinta-secundaria font-semibold mb-1">Registrado</p>
-                <p className="text-sm text-tinta">{formatearFecha(reporte.creadoEn)}</p>
-              </div>
-              <div>
-                <p className="text-xs text-tinta-secundaria font-semibold mb-1">Severidad</p>
-                <p className="text-sm text-tinta">{reporte.severidad}/5</p>
-              </div>
+          ) : (
+            <div className="grid h-28 place-items-center rounded-md border border-dashed border-borde text-xs text-tinta-2">
+              Este reporte no tiene fotografía
             </div>
+          )}
 
-            {/* Título del reporte */}
-            {reporte.titulo && (
-              <div>
-                <p className="text-xs text-tinta-secundaria font-semibold mb-2">Título</p>
-                <p className="text-sm text-tinta italic">{reporte.titulo}</p>
-              </div>
-            )}
-
-            {/* Ubicación */}
-            <div className="border-t border-borde pt-4">
-              <div className="flex items-start gap-2 mb-2">
-                <MapPin size={16} className="text-tinta-secundaria mt-0.5 flex-shrink-0" strokeWidth={1.5} />
-                <div>
-                  <p className="text-xs text-tinta-secundaria font-semibold">Coordenadas</p>
-                  <p className="text-sm font-mono text-tinta">{reporte.gpsLat.toFixed(6)}, {reporte.gpsLon.toFixed(6)}</p>
-                </div>
-              </div>
-              {reporte.direccionReferencia && (
-                <p className="text-sm text-tinta-secundaria ml-6">
-                  <strong>Ref.:</strong> {reporte.direccionReferencia}
-                </p>
+          {/* Identificación */}
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-tinta-2">Código de expediente</p>
+              {reporte.codigoExpediente ? (
+                <p className="num text-xl font-bold leading-tight">{reporte.codigoExpediente}</p>
+              ) : (
+                <p className="text-sm font-semibold text-tinta-2">Se asignará al enviarse</p>
               )}
-              <a
-                href={`https://www.google.com/maps/?q=${reporte.gpsLat},${reporte.gpsLon}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-xs text-azul-acero hover:text-azul-acero/80 font-semibold flex items-center gap-1 mt-2 ml-6"
-              >
-                <ExternalLink size={12} />
-                Ver en Google Maps
-              </a>
+              {reporte.titulo && <p className="mt-1 text-sm">{reporte.titulo}</p>}
             </div>
-
-            {/* Timeline de Estados */}
-            <div className="border-t border-borde pt-4">
-              <p className="text-xs text-tinta-secundaria font-semibold mb-4">Línea de Tiempo</p>
-              <div className="space-y-3">
-                {ESTADOS_TIMELINE.map((item, idx) => {
-                  const completado = idx <= indiceEstadoActual;
-                  const actual = idx === indiceEstadoActual;
-
-                  return (
-                    <div key={item.estado} className="flex gap-4">
-                      {/* Círculo del timeline */}
-                      <div className="flex flex-col items-center pt-1">
-                        <div
-                          className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${
-                            completado
-                              ? actual
-                                ? 'bg-azul-acero border-azul-acero'
-                                : 'bg-aprobado border-aprobado'
-                              : 'bg-white border-borde'
-                          }`}
-                        >
-                          {completado && !actual && (
-                            <div className="w-2.5 h-2.5 bg-white rounded-full" />
-                          )}
-                        </div>
-                        {idx < ESTADOS_TIMELINE.length - 1 && (
-                          <div
-                            className={`w-0.5 h-8 ${
-                              completado ? 'bg-aprobado' : 'bg-borde'
-                            }`}
-                          />
-                        )}
-                      </div>
-
-                      {/* Contenido del paso */}
-                      <div className="pb-3 flex-1 pt-1">
-                        <p
-                          className={`text-sm font-semibold ${
-                            actual
-                              ? 'text-azul-acero'
-                              : completado
-                              ? 'text-aprobado'
-                              : 'text-tinta-secundaria'
-                          }`}
-                        >
-                          {item.label}
-                        </p>
-                        <p className="text-xs text-tinta-secundaria mt-1">
-                          {actual ? item.descripcion : completado ? '✓ Completado' : 'Pendiente'}
-                        </p>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
+            {!reporte.pendiente && <InsigniaEstado estado={reporte.estado} />}
           </div>
 
-          {/* Footer */}
-          <div className="bg-lienzo border-t border-borde px-6 py-3 flex justify-end">
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-4 sm:grid-cols-3">
+            <Dato titulo="Distrito">{reporte.distrito}</Dato>
+            <Dato titulo="Tipo de infraestructura">{ETIQUETA_TIPO_INCIDENTE[reporte.tipoInfraestructura]}</Dato>
+            <Dato titulo="Severidad">
+              {tieneSeveridad ? (
+                <span
+                  className={`num inline-flex h-6 items-center gap-1.5 rounded-md border bg-superficie px-2 text-xs font-bold ${BORDE_SEVERIDAD(reporte.severidad)}`}
+                >
+                  <span className={`size-2 rounded-full ${PUNTO_SEVERIDAD(reporte.severidad)}`} aria-hidden="true" />
+                  {reporte.severidad}/5
+                </span>
+              ) : (
+                <span className="text-tinta-2">Pendiente de análisis</span>
+              )}
+            </Dato>
+            <Dato titulo={reporte.pendiente ? 'Guardado en el dispositivo' : 'Registrado'}>{fechaLima(reporte.creadoEn)}</Dato>
+            {!reporte.pendiente && <Dato titulo="Última actualización">{fechaLima(reporte.actualizadoEn)}</Dato>}
+            {!reporte.pendiente && (
+              <Dato titulo="Criticidad">
+                <span className="num font-semibold">{formatearPuntaje(reporte.indiceCriticidad)}</span>
+              </Dato>
+            )}
+          </dl>
+
+          {/* Línea de tiempo */}
+          <section aria-labelledby="titulo-linea-tiempo" className="border-t border-borde pt-5">
+            <h3 id="titulo-linea-tiempo" className="mb-4 text-sm font-semibold">
+              Línea de tiempo
+            </h3>
+            <ol className="m-0 list-none p-0">
+              {ESTADOS_INCIDENTE.map((estado, i) => {
+                const superado = i < indiceActual || (i === indiceActual && recuperado);
+                const actual = i === indiceActual && !recuperado;
+                const ultimo = i === ESTADOS_INCIDENTE.length - 1;
+                return (
+                  <li key={estado} aria-current={i === indiceActual ? 'step' : undefined} className="flex gap-3">
+                    <div className="flex flex-col items-center">
+                      <span
+                        className={`grid size-6 shrink-0 place-items-center rounded-full border-2 ${
+                          superado
+                            ? 'border-aprobado bg-aprobado text-white'
+                            : actual
+                              ? 'border-infra bg-superficie'
+                              : 'border-borde bg-superficie'
+                        }`}
+                        aria-hidden="true"
+                      >
+                        {superado && <Check size={14} strokeWidth={2.5} />}
+                        {actual && <span className="size-2.5 rounded-full bg-infra" />}
+                      </span>
+                      {!ultimo && <span className={`my-1 w-0.5 flex-1 ${i < indiceActual ? 'bg-aprobado' : 'bg-borde'}`} />}
+                    </div>
+                    <div className={`mb-3 min-w-0 flex-1 rounded-md px-3 py-2 ${actual ? 'border border-infra bg-lienzo' : ''}`}>
+                      <p className={`text-sm font-semibold ${superado || actual ? 'text-tinta' : 'text-tinta-2'}`}>
+                        {ETIQUETA_ESTADO[estado]}
+                        {actual && (
+                          <span className="ml-2 inline-flex h-5 items-center rounded-md bg-infra px-1.5 align-middle text-[11px] font-semibold text-white">
+                            Estado actual
+                          </span>
+                        )}
+                        <span className="sr-only">{superado ? ' (completado)' : actual ? ' (estado actual)' : ' (pendiente)'}</span>
+                      </p>
+                      <p className={`mt-0.5 text-xs ${actual ? 'text-tinta' : 'text-tinta-2'}`}>
+                        {actual ? DESCRIPCION_ESTADO[estado] : superado ? 'Completado' : 'Pendiente'}
+                      </p>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          </section>
+
+          {/* Diagnóstico técnico */}
+          <section aria-labelledby="titulo-diagnostico" className="border-t border-borde pt-5">
+            <h3 id="titulo-diagnostico" className="mb-2 text-sm font-semibold">
+              Diagnóstico técnico de la IA
+            </h3>
+            {reporte.diagnosticoIa ? (
+              <p className="text-sm leading-relaxed">{reporte.diagnosticoIa}</p>
+            ) : (
+              <p className="text-sm text-tinta-2">
+                {reporte.pendiente
+                  ? 'El servidor analizará la fotografía cuando reciba el reporte.'
+                  : 'Este reporte no tiene diagnóstico registrado.'}
+              </p>
+            )}
+          </section>
+
+          {/* Ubicación */}
+          <section aria-labelledby="titulo-ubicacion" className="border-t border-borde pt-5">
+            <h3 id="titulo-ubicacion" className="mb-2 text-sm font-semibold">
+              Ubicación
+            </h3>
+            <div className="flex items-start gap-2">
+              <MapPin size={16} strokeWidth={GROSOR_TRAZO} className="mt-0.5 shrink-0 text-tinta-2" aria-hidden="true" />
+              <div className="min-w-0 text-sm">
+                <p>
+                  <span className="text-tinta-2">Referencia: </span>
+                  {reporte.direccionReferencia}
+                </p>
+                <p className="num mt-1 text-xs text-tinta-2">
+                  {reporte.gpsLat.toFixed(6)}, {reporte.gpsLon.toFixed(6)}
+                </p>
+              </div>
+            </div>
+            <a
+              href={enlaceMapa}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-3 inline-flex h-10 items-center gap-2 rounded-md border border-borde px-4 text-sm font-semibold hover:bg-lienzo"
+            >
+              <ExternalLink size={16} strokeWidth={GROSOR_TRAZO} aria-hidden="true" />
+              Abrir en Google Maps
+            </a>
+          </section>
+
+          <div className="flex justify-end border-t border-borde pt-4">
             <button
+              type="button"
               onClick={onCerrar}
-              className="px-4 py-2 bg-azul-acero text-white font-semibold rounded-md hover:bg-azul-acero/90 transition-colors text-sm"
+              className="h-10 rounded-md bg-infra px-5 text-sm font-semibold text-white hover:brightness-90"
             >
               Cerrar
             </button>
           </div>
         </div>
-      </div>
+      </Modal>
+
+      {visorAbierto && reporte.fotoUrl && (
+        <VisorFotoModal
+          fotoUrl={reporte.fotoUrl}
+          codigo={reporte.codigoExpediente || undefined}
+          distrito={reporte.distrito}
+          fecha={reporte.creadoEn}
+          onCerrar={() => setVisorAbierto(false)}
+        />
+      )}
     </>
   );
 }

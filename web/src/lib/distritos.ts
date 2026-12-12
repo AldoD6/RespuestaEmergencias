@@ -63,16 +63,26 @@ export async function detectarDistritoAutomatico(
   metodo: 'nominatim' | 'haversine'; 
   distancia?: number;
   nombreNominatim?: string;
+  /** Calle y urbanización del punto, para autocompletar "Punto de Referencia" (solo con Nominatim). */
+  referenciaSugerida?: string;
 }> {
-  // 1. Intenta Nominatim
+  let referenciaSugerida: string | undefined;
+
+  // 1. Intenta Nominatim (sin cabeceras personalizadas: así el navegador no hace preflight CORS;
+  //    el límite de tiempo evita que una red lenta retrase la detección).
   try {
-    const response = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}`, {
-      headers: { 'Accept': 'application/json', 'User-Agent': 'DagCol' }
-    });
+    const response = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?format=json&addressdetails=1&accept-language=es&zoom=18&lat=${lat}&lon=${lon}`,
+      { signal: AbortSignal.timeout(6000) }
+    );
 
     if (response.ok) {
-      const data = await response.json() as { address?: Record<string, string> };
+      const data = await response.json() as { name?: string; address?: Record<string, string> };
       const address = data.address || {};
+
+      const calle = address.road || address.pedestrian || address.footway || address.path;
+      const zona = address.neighbourhood || address.suburb || address.hamlet;
+      referenciaSugerida = [calle, zona].filter(Boolean).join(', ') || data.name || undefined;
 
       // Busca entre los campos relevantes de Nominatim
       const candidatos = [
@@ -89,7 +99,7 @@ export async function detectarDistritoAutomatico(
       for (const distrito of DISTRITOS_LISTA) {
         const distritNormalizado = normalizarNombre(distrito);
         if (nombreNormalizadoNominatim.some(n => n.includes(distritNormalizado) || distritNormalizado.includes(n))) {
-          return { distrito, metodo: 'nominatim', nombreNominatim: candidatos[0] };
+          return { distrito, metodo: 'nominatim', nombreNominatim: candidatos[0], referenciaSugerida };
         }
       }
     }
@@ -114,8 +124,23 @@ export async function detectarDistritoAutomatico(
   return { 
     distrito: distriteMasCercano, 
     metodo: 'haversine', 
-    distancia: distanciaMenor 
+    distancia: distanciaMenor,
+    referenciaSugerida
   };
+}
+
+/** Centro aproximado de un distrito, para encuadrar el mini-mapa. */
+export function centroDeDistrito(distrito: Distrito): [number, number] {
+  const { lat, lon } = CENTROIDES_DISTRITOS[distrito];
+  return [lat, lon];
+}
+
+/**
+ * Espejo de `validarGeocercaLambayeque` del servidor (server/src/services/seguridad.js):
+ * fuera de este rectángulo POST /api/incidentes responde 400. Sirve para avisar antes de enviar.
+ */
+export function dentroDelCorredor(lat: number, lon: number): boolean {
+  return lat >= -7.25 && lat <= -5.45 && lon >= -80.75 && lon <= -79.1;
 }
 
 /**

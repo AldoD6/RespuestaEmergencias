@@ -64,10 +64,11 @@ function CuerpoFicha(props: {
   i: IncidenteDano;
   cercanas: InfraestructuraCercana[];
   fotos: ReporteCiudadano[];
+  reportantes: ReporteCiudadano[];
   paraImprimir?: boolean;
   onFotoClick?: (url: string) => void;
 }) {
-  const { i, cercanas, fotos, onFotoClick } = props;
+  const { i, cercanas, fotos, reportantes, onFotoClick } = props;
   const Icono = ICONO_TIPO_INCIDENTE[i.tipoInfraestructura];
   const desglose = i.metadata.desglose_criticidad;
   const { maquinaria = [], materiales = [] } = i.maquinariaMateriales;
@@ -96,6 +97,37 @@ function CuerpoFicha(props: {
         </div>
       </header>
 
+      {/* Fotografía principal: se muestra destacada al inicio si está disponible */}
+      {fotos.length > 0 && (
+        <div className="rounded-md border border-borde overflow-hidden">
+          <button
+            type="button"
+            onClick={() => onFotoClick?.(fotos[0].fotoUrl)}
+            className="group relative w-full"
+            title="Click para ampliar"
+          >
+            <img
+              src={fotos[0].fotoUrl}
+              alt={`Fotografía principal del incidente ${codigoExpediente(i)}`}
+              loading="eager"
+              className="w-full h-auto max-h-72 object-cover group-hover:brightness-90 transition-all"
+            />
+            <div className="absolute inset-0 flex items-center justify-center bg-black/0 group-hover:bg-black/20 transition-colors" aria-hidden="true">
+              <span className="opacity-0 group-hover:opacity-100 text-white text-sm font-semibold px-3 py-1.5 rounded-md bg-black/70 transition-opacity">
+                Click para ampliar
+              </span>
+            </div>
+          </button>
+          {fotos.length > 1 && (
+            <div className="border-t border-borde p-2 bg-lienzo">
+              <p className="text-xs text-tinta-2">
+                <strong>+{fotos.length - 1} fotografía{fotos.length > 2 ? 's' : ''} adicional{fotos.length > 2 ? 'es' : ''}</strong> (ver abajo)
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
         <Dato etiqueta="Severidad">
           <span className="num">{i.severidad}/5</span>
@@ -122,6 +154,41 @@ function CuerpoFicha(props: {
           <span className="num text-[13px]">{formatearFechaYHora(i.updatedAt)} {etiquetaZonaHoraria()}</span>
         </Dato>
       </dl>
+
+      <Seccion titulo="Reportante y Trazabilidad">
+        {reportantes && reportantes.length > 0 ? (
+          <div className="space-y-3">
+            {reportantes.map((r) => (
+              <div key={r.id} className="rounded-md border border-borde bg-lienzo p-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold">{r.reportadoPor || 'Reportante no identificado'}</p>
+                    {r.dniReportante && (
+                      <p className="num mt-0.5 text-xs text-tinta-2">
+                        DNI: <span className="font-semibold">{r.dniReportante}</span>
+                      </p>
+                    )}
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-tinta-2">
+                      {r.origenOffline ? 'Sincronizado Offline' : 'En línea'}
+                    </p>
+                    <p className="num mt-0.5 text-xs">{formatearFechaYHora(r.createdAt)} {etiquetaZonaHoraria()}</p>
+                  </div>
+                </div>
+                {r.descripcion && <p className="mt-1.5 text-xs leading-relaxed text-tinta-2">{r.descripcion}</p>}
+              </div>
+            ))}
+            {reportantes.length > 1 && (
+              <p className="text-xs text-tinta-2">
+                <strong>{reportantes.length} reportes fusionados</strong> para seguimiento municipal.
+              </p>
+            )}
+          </div>
+        ) : (
+          <p className="text-sm text-tinta-2">No hay información de reportante disponible.</p>
+        )}
+      </Seccion>
 
       <Seccion titulo="Diagnóstico técnico">
         <p className="text-sm leading-relaxed">{i.diagnostico || 'Sin diagnóstico registrado.'}</p>
@@ -188,20 +255,20 @@ function CuerpoFicha(props: {
         )}
       </Seccion>
 
-      {fotos.length > 0 && (
-        <Seccion titulo={`Fotografías (${fotos.length})`}>
+      {fotos.length > 1 && (
+        <Seccion titulo={`Fotografías adicionales (${fotos.length - 1})`}>
           <ul className="flex flex-wrap gap-2">
-            {fotos.map((r, n) => (
+            {fotos.slice(1).map((r, n) => (
               <li key={r.id}>
                 <button
                   type="button"
                   onClick={() => onFotoClick?.(r.fotoUrl)}
-                  className="group relative size-24 overflow-hidden rounded-md border border-borde"
+                  className="group relative size-20 overflow-hidden rounded-md border border-borde"
                   title="Click para ampliar"
                 >
                   <img
                     src={r.fotoUrl}
-                    alt={`Fotografía del daño, reporte ${n + 1}`}
+                    alt={`Fotografía del daño, reporte ${n + 2}`}
                     loading="lazy"
                     className="size-full object-cover group-hover:brightness-75 transition-all"
                   />
@@ -266,6 +333,7 @@ export function FichaIncidente({ base, esCoordinador, onVolver, onVerEnMapa, onE
   const i: IncidenteDano = detalle ?? base;
   const cercanas = detalle?.infraestructurasCercanas ?? i.metadata.infraestructura_cercana_500m ?? [];
   const fotos = (detalle?.reportesCiudadanos ?? []).filter((r) => r.fotoUrl);
+  const reportantes = detalle?.reportesCiudadanos ?? [];
 
   async function aplicarEstado() {
     setGuardando(true);
@@ -313,7 +381,7 @@ export function FichaIncidente({ base, esCoordinador, onVolver, onVerEnMapa, onE
           </div>
         </div>
 
-        <CuerpoFicha i={i} cercanas={cercanas} fotos={fotos} onFotoClick={setFotoVisorUrl} />
+        <CuerpoFicha i={i} cercanas={cercanas} fotos={fotos} reportantes={reportantes} onFotoClick={setFotoVisorUrl} />
 
         {errorCarga && (
           <p className="flex items-center gap-2 text-xs text-tinta-2" role="status">
@@ -367,7 +435,7 @@ export function FichaIncidente({ base, esCoordinador, onVolver, onVerEnMapa, onE
       {imprimiendo &&
         createPortal(
           <div id="zona-impresion">
-            <CuerpoFicha i={i} cercanas={cercanas} fotos={fotos} paraImprimir />
+            <CuerpoFicha i={i} cercanas={cercanas} fotos={fotos} reportantes={reportantes} paraImprimir />
           </div>,
           document.body,
         )}
