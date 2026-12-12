@@ -1,7 +1,7 @@
 {
   "name": "server",
   "version": "1.0.0",
-  "description": "InfraAlerta SysInfo - Disaster Recovery Platform Backend",
+  "description": "DagCol - Disaster Recovery Platform Backend",
   "main": "src/index.js",
   "scripts": {
     "test": "node --test",

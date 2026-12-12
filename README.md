@@ -1,4 +1,4 @@
-# Respuesta ante Emergencias (Perú)
+# DagCol
 
 App web (PWA) para coordinar ayuda durante inundaciones y otras emergencias. Operada por una comunidad.
 

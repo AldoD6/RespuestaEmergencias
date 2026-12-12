@@ -1,4 +1,4 @@
-// Tipos de dominio de InfraAlerta SysInfo.
+// Tipos de dominio de DagCol.
 // Reflejan las respuestas reales del backend (server/src/app.js, server/prisma/schema.prisma
 // y los servicios en server/src/services). Si cambia el backend, cambian aquí.
 

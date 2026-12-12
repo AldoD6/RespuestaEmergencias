@@ -14,8 +14,8 @@ export default defineConfig(({ mode }) => {
       VitePWA({
         registerType: 'autoUpdate',
         manifest: {
-          name: 'InfraAlerta SysInfo',
-          short_name: 'InfraAlerta',
+          name: 'DagCol',
+          short_name: 'DagCol',
           description: 'Triaje y recuperación de infraestructura post-desastre. Corredor Lambayeque – Jayanca.',
           lang: 'es',
           theme_color: '#FFFFFF',

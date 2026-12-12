@@ -48,7 +48,7 @@ Implementación completa de integración real con ApiPeru (`https://api.apiperu.
 ### server/.env
 ```
 DNI_API_URL="https://api.apiperu.pe/api/dni"  # ✅ URL CORRECTA
-DNI_API_KEY="5b1fa70ea655e650835b27e031744bee11e576d444bb4f5a9004a2ae33ac"
+DNI_API_KEY=""
 ```
 
 ### server/src/services/consultaDni.js

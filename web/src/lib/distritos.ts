@@ -67,7 +67,7 @@ export async function detectarDistritoAutomatico(
   // 1. Intenta Nominatim
   try {
     const response = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}`, {
-      headers: { 'Accept': 'application/json', 'User-Agent': 'InfraAlerta-SysInfo' }
+      headers: { 'Accept': 'application/json', 'User-Agent': 'DagCol' }
     });
 
     if (response.ok) {

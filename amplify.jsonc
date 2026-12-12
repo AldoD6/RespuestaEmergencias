@@ -1,0 +1,11 @@
+{
+  // App de Amplify Gen 3: frontend Vite (web/) + API Express (server/) en una sola URL.
+  // Las peticiones a /api van a Express; el resto se sirve desde web/dist (copiado a server/public).
+  "name": "dagcol",
+  "deploy": {
+    // --include=dev: NODE_ENV=production haría que npm omita TypeScript, Vite y Prisma (devDependencies).
+    "install": "npm ci --include=dev --prefix web && npm ci --include=dev --prefix server",
+    "build": "npm run build --prefix web && node -e \"require('fs').cpSync('web/dist','server/public',{recursive:true})\" && cd server && npx --yes @aws-amplifygen3/adapter-nodejs build --entrypoint src/index.js --route /api --static-dir public",
+    "output_directory": "server/.amplify"
+  }
+}

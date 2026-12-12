@@ -1,0 +1,15 @@
+# Archivos que no se suben al servicio de build de Amplify (además de los de .gitignore)
+# Documentación interna (contiene una clave de API)
+INTEGRACION_APIPERU_Y_CACHE.md
+FASE_*.md
+# Scripts de diagnóstico y salidas de pruebas locales
+server/diagnostico_apiperu*.js
+server/test_consultaDni.js
+server/test-output.txt
+server/FASE_2_1_RESULTADO.txt
+# Skills de agentes de IA
+.agents/
+.claude/
+.cursor/
+.devin/
+.kiro/

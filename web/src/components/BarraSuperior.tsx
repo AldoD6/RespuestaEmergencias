@@ -57,7 +57,7 @@ export function BarraSuperior(p: Props) {
             <IconoMapa size={18} strokeWidth={GROSOR_TRAZO} />
           </div>
           <div className="min-w-0 leading-tight">
-            <h1 className="truncate text-[15px] font-bold">InfraAlerta SysInfo</h1>
+            <h1 className="truncate text-[15px] font-bold">DagCol</h1>
             <p className="hidden truncate text-xs text-tinta-2 sm:block">Corredor Lambayeque – Jayanca</p>
           </div>
         </div>

@@ -1,6 +1,9 @@
 node_modules/
 dist/
 server/data/
+# Salida de build de Amplify Gen 3
+/server/.amplify/
+/server/public/
 .env
 server/.env
 *.env.local

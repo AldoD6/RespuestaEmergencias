@@ -28,7 +28,7 @@ import {
   enmascararDni
 } from "../src/services/seguridad.js";
 
-describe("Servicios de Ingeniería Pura - InfraAlerta SysInfo", () => {
+describe("Servicios de Ingeniería Pura - DagCol", () => {
   describe("1. Servicio Geoespacial", () => {
     describe("calcularDistanciaMetros", () => {
       it("debe calcular 0 metros para las mismas coordenadas", () => {

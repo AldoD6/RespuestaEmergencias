@@ -141,7 +141,7 @@ const INCIDENTES = [
 ];
 
 async function main() {
-  console.log("Iniciando seed de InfraAlerta SysInfo");
+  console.log("Iniciando seed de DagCol");
 
   const { ADMIN_EMAIL, ADMIN_PASSWORD } = process.env;
   if (!ADMIN_EMAIL || !ADMIN_PASSWORD) {

@@ -1,4 +1,4 @@
-// Cliente HTTP de InfraAlerta SysInfo. Todas las rutas cuelgan de /api.
+// Cliente HTTP de DagCol. Todas las rutas cuelgan de /api.
 
 import type {
   AnalisisTriaje,

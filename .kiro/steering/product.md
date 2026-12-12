@@ -1,4 +1,4 @@
-# InfraAlerta SysInfo — Especificación de Producto
+# DagCol — Especificación de Producto
 
 ## Visión General
 

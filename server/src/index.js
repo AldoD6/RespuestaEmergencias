@@ -8,7 +8,7 @@ const app = createApp();
 const PORT = process.env.PORT || 3000;
 
 const server = app.listen(PORT, () => {
-  console.log(`✅ InfraAlerta SysInfo escuchando en puerto ${PORT}`);
+  console.log(`✅ DagCol escuchando en puerto ${PORT}`);
 });
 
 // Graceful shutdown

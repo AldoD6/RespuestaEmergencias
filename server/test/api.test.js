@@ -22,7 +22,7 @@ const BASE_LON = -79.75;
 const GRADOS_30M = 0.00027;
 const GRADOS_110M = 0.001;
 
-const CORREO = `prueba-${randomUUID().slice(0, 8)}@infraalerta.test`;
+const CORREO = `prueba-${randomUUID().slice(0, 8)}@dagcol.test`;
 const CLAVE = "Prueba-2026!";
 
 const triajeBase = (extra = {}) => ({
@@ -82,7 +82,7 @@ async function crearReporte(extra = {}) {
   return r;
 }
 
-describe("API - InfraAlerta SysInfo", () => {
+describe("API - DagCol", () => {
   before(async () => {
     server = createApp().listen(0, "127.0.0.1");
     await once(server, "listening");

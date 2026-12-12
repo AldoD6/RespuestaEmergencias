@@ -422,7 +422,7 @@ export function PortalReportante() {
           <div className="max-w-6xl mx-auto flex items-center justify-between">
             <div>
               <h2 className="text-lg font-semibold text-tinta">Portal del Reportante</h2>
-              <p className="text-xs text-tinta-secundaria">InfraAlerta SysInfo</p>
+              <p className="text-xs text-tinta-secundaria">DagCol</p>
             </div>
             
             <a href="/coordinador" className="text-sm text-azul-acero hover:text-azul-acero/80 font-semibold">

@@ -1,4 +1,4 @@
-﻿-- Seed data for InfraAlerta SysInfo - Lambayeque corridor
+﻿-- Seed data for DagCol - Lambayeque corridor
 -- 18 critical infrastructure points as required:
 -- 2 hospitals, 4 health posts, 6 schools, 4 bridges, 2 reservoirs
 

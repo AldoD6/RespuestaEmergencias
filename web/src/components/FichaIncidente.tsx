@@ -77,7 +77,7 @@ function CuerpoFicha(props: {
       <header>
         {props.paraImprimir && (
           <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-tinta-2">
-            Ficha Técnica de Daños (EDAN) · InfraAlerta SysInfo · Corredor Lambayeque – Jayanca
+            Ficha Técnica de Daños (EDAN) · DagCol · Corredor Lambayeque – Jayanca
           </p>
         )}
         <div className="flex items-start justify-between gap-2">

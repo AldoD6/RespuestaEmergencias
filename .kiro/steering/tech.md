@@ -1,4 +1,4 @@
-# InfraAlerta SysInfo — Especificación Técnica
+# DagCol — Especificación Técnica
 
 ## Stack Validado (Mantener)
 

@@ -1,4 +1,4 @@
-# InfraAlerta SysInfo — Especificación de Diseño
+# DagCol — Especificación de Diseño
 
 ## Estética: Civic-Tech / Ingeniería Cartográfica
 
