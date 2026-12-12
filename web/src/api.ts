@@ -1,85 +1,139 @@
-export type NeedType = 'rescate' | 'agua' | 'comida' | 'medicinas' | 'refugio' | 'otro';
-export type NeedStatus = 'pendiente' | 'asignado' | 'atendido' | 'descartado';
-export type ResourceKind = 'refugio' | 'acopio' | 'vehiculo' | 'voluntario' | 'suministro';
+// Cliente HTTP de InfraAlerta SysInfo. Todas las rutas cuelgan de /api.
 
-export interface Need {
-  id: number;
-  type: NeedType;
-  description: string;
-  people: number;
-  urgency: 1 | 2 | 3;
-  lat: number;
-  lng: number;
-  contact?: string;
-  notes?: string;
-  status: NeedStatus;
-  resource_id: number | null;
-  created_at: string;
-}
-export interface Resource {
-  id: number;
-  kind: ResourceKind;
-  name: string;
-  description: string;
-  lat: number | null;
-  lng: number | null;
-  capacity: number | null;
-  available: number | null;
-  contact: string;
-}
-export interface Alert {
-  id: number;
-  title: string;
-  body: string;
-  zone: string;
-  source: string;
-  source_url: string;
-  kind: 'aviso' | 'rumor_desmentido';
-  created_at: string;
-}
-export interface OfficialItem {
-  source: string;
-  title: string;
-  link: string;
-  summary: string;
-  published_at: string | null;
-}
-export interface AppConfig {
-  emergencyNumbers: { name: string; number: string }[];
-  officialLinks: { name: string; url: string }[];
-}
-export interface NeedDraft {
-  client_id: string;
-  type: NeedType;
-  description: string;
-  people: number;
-  urgency: 1 | 2 | 3;
-  lat: number;
-  lng: number;
-  contact: string;
+import type {
+  AnalisisTriaje,
+  IncidenteDano,
+  IncidenteDetalle,
+  InfraestructuraCritica,
+  NuevoReporte,
+  PlanRecuperacion,
+  RespuestaCrearIncidente,
+  RespuestaLogin,
+  ResultadoOptimizacion,
+  Resumen,
+  SolicitudOptimizacion,
+  SolicitudPlan,
+  SolicitudTriaje,
+  EstadoIncidente,
+  Usuario,
+} from './types/dominio';
+
+// ───────── Sesión ─────────
+
+const CLAVE_TOKEN = 'ia_token';
+const CLAVE_USUARIO = 'ia_usuario';
+export const EVENTO_SESION_VENCIDA = 'sesion:vencida';
+
+export const obtenerToken = () => localStorage.getItem(CLAVE_TOKEN);
+
+export function obtenerUsuarioGuardado(): Usuario | null {
+  try {
+    const crudo = localStorage.getItem(CLAVE_USUARIO);
+    return crudo ? (JSON.parse(crudo) as Usuario) : null;
+  } catch {
+    return null;
+  }
 }
 
-const TOKEN_KEY = 'token';
-export const getToken = () => localStorage.getItem(TOKEN_KEY);
-export const setToken = (t: string | null) => (t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY));
+export function guardarSesion(token: string, usuario: Usuario) {
+  localStorage.setItem(CLAVE_TOKEN, token);
+  localStorage.setItem(CLAVE_USUARIO, JSON.stringify(usuario));
+}
+
+export function cerrarSesion() {
+  localStorage.removeItem(CLAVE_TOKEN);
+  localStorage.removeItem(CLAVE_USUARIO);
+}
+
+// ───────── Núcleo ─────────
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(
+    /** 0 = sin conexión con el servidor. */
+    public status: number,
+    message: string,
+    public detalles?: unknown,
+  ) {
     super(message);
+    this.name = 'ApiError';
   }
 }
 
-export async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
-  const token = getToken();
-  const res = await fetch(`/api${path}`, {
-    method: init.method ?? 'GET',
-    headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
-    body: init.body === undefined ? undefined : JSON.stringify(init.body),
-  });
-  if (res.status === 401 && token) setToken(null); // sesión vencida
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({}));
-    throw new ApiError(res.status, data.error ?? 'Error de red');
-  }
-  return res.status === 204 ? (undefined as T) : res.json();
+/** Errores que justifican reintentar más tarde (red caída, servidor caído, límite de tasa). */
+export const esErrorTransitorio = (e: unknown): boolean =>
+  e instanceof ApiError && (e.status === 0 || e.status === 408 || e.status === 429 || e.status >= 500);
+
+export const esAbortado = (e: unknown): boolean => e instanceof DOMException && e.name === 'AbortError';
+
+interface OpcionesSolicitud {
+  metodo?: 'GET' | 'POST' | 'PATCH';
+  cuerpo?: unknown;
+  signal?: AbortSignal;
+  sinToken?: boolean;
 }
+
+async function solicitar<T>(ruta: string, opciones: OpcionesSolicitud = {}): Promise<T> {
+  const { metodo = 'GET', cuerpo, signal, sinToken = false } = opciones;
+  const token = sinToken ? null : obtenerToken();
+
+  let res: Response;
+  try {
+    res = await fetch(`/api${ruta}`, {
+      method: metodo,
+      signal,
+      headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
+    });
+  } catch (e) {
+    if (esAbortado(e)) throw e;
+    throw new ApiError(0, 'Sin conexión con el servidor');
+  }
+
+  // Token vencido: el servidor responde 401 incluso en rutas públicas, así que se limpia
+  // la sesión y las lecturas se reintentan una vez como anónimas.
+  if (res.status === 401 && token) {
+    cerrarSesion();
+    window.dispatchEvent(new Event(EVENTO_SESION_VENCIDA));
+    if (metodo === 'GET') return solicitar<T>(ruta, { ...opciones, sinToken: true });
+  }
+
+  if (!res.ok) {
+    const datos = (await res.json().catch(() => ({}))) as { error?: string; details?: unknown };
+    throw new ApiError(res.status, datos.error ?? 'Error de red', datos.details);
+  }
+  return (res.status === 204 ? undefined : await res.json()) as T;
+}
+
+// ───────── Endpoints ─────────
+
+export const iniciarSesion = (email: string, password: string) =>
+  solicitar<RespuestaLogin>('/auth/login', { metodo: 'POST', cuerpo: { email, password } });
+
+export const obtenerPerfil = () => solicitar<Usuario>('/auth/perfil');
+
+export const obtenerResumen = (signal?: AbortSignal) => solicitar<Resumen>('/resumen', { signal });
+
+export const listarInfraestructura = (signal?: AbortSignal) =>
+  solicitar<InfraestructuraCritica[]>('/infraestructura-critica', { signal });
+
+export const listarIncidentes = (signal?: AbortSignal) => solicitar<IncidenteDano[]>('/incidentes', { signal });
+
+export const obtenerIncidente = (id: string, signal?: AbortSignal) =>
+  solicitar<IncidenteDetalle>(`/incidentes/${encodeURIComponent(id)}`, { signal });
+
+export const crearIncidente = (reporte: NuevoReporte) =>
+  solicitar<RespuestaCrearIncidente>('/incidentes', { metodo: 'POST', cuerpo: reporte });
+
+export const cambiarEstadoIncidente = (id: string, estado: EstadoIncidente) =>
+  solicitar<IncidenteDano>(`/incidentes/${encodeURIComponent(id)}/estado`, { metodo: 'PATCH', cuerpo: { estado } });
+
+export const analizarImagen = (solicitud: SolicitudTriaje, signal?: AbortSignal) =>
+  solicitar<AnalisisTriaje>('/triaje-imagen', { metodo: 'POST', cuerpo: solicitud, signal });
+
+export const optimizarPlan = (solicitud: SolicitudOptimizacion, signal?: AbortSignal) =>
+  solicitar<ResultadoOptimizacion>('/simulador/optimizar', { metodo: 'POST', cuerpo: solicitud, signal });
+
+export const listarPlanes = (signal?: AbortSignal) => solicitar<PlanRecuperacion[]>('/planes', { signal });
+
+export const guardarPlan = (solicitud: SolicitudPlan) =>
+  solicitar<PlanRecuperacion>('/planes', { metodo: 'POST', cuerpo: solicitud });

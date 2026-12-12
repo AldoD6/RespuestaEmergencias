@@ -1,0 +1,98 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Usuario {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  password_hash String
+  nombre    String   @default("")
+  rol       String   @default("ciudadano") // "ciudadano" | "coordinador"
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("usuarios")
+}
+
+model InfraestructuraCritica {
+  id                   String   @id @default(cuid())
+  nombre               String
+  tipo                 String   // "hospital" | "posta" | "colegio" | "puente" | "reservorio"
+  gpsLat               Float
+  gpsLon               Float
+  poblacionDependiente Int      @default(0)
+  distrito             String   @default("Lambayeque")
+  createdAt            DateTime @default(now())
+
+  @@map("infraestructura_critica")
+}
+
+model PlanRecuperacion {
+  id                   String   @id @default(cuid())
+  presupuestoSoles     Float
+  numCuadrillas        Int
+  fechaGeneracion      DateTime @default(now())
+  obrasSeleccionadas   Json     @default("[]")
+  indiceRecuperacion   Float    @default(0)
+  poblacionBeneficiada Int      @default(0)
+  createdAt            DateTime @default(now())
+
+  incidentes IncidenteDano[]
+
+  @@map("planes_recuperacion")
+}
+
+model IncidenteDano {
+  id                     String   @id @default(cuid())
+  tipoInfraestructura    String
+  severidad              Int      @default(1)
+  diagnostico            String   @default("")
+  maquinariaMateriales   Json     @default("{}")
+  costoEstimadoSoles     Float    @default(0)
+  gpsLat                 Float
+  gpsLon                 Float
+  indiceCriticidad       Float    @default(0)
+  numeroReportes         Int      @default(1)
+  poblacionAfectada      Int      @default(0)
+  cuadrillasRequeridas   Int      @default(1)
+  estado                 String   @default("REPORTADO")
+  distrito               String   @default("Lambayeque")
+  metadata               Json     @default("{}")
+  cuadrilla_asignada_id  String?
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+
+  planRecuperacion PlanRecuperacion? @relation(fields: [cuadrilla_asignada_id], references: [id])
+  reportesCiudadanos ReporteCiudadano[]
+
+  @@index([estado])
+  @@index([indiceCriticidad])
+  @@index([gpsLat, gpsLon])
+  @@map("incidentes_dano")
+}
+
+model ReporteCiudadano {
+  id                   String   @id @default(cuid())
+  incidenteId          String
+  fotoUrl              String   @default("")
+  gpsLat               Float
+  gpsLon               Float
+  reporterId           String?
+  clientId             String?  @unique
+  estadoSincronizacion String   @default("PENDIENTE")
+  metadata_triaje      Json     @default("{}")
+  createdAt            DateTime @default(now())
+
+  incidente IncidenteDano @relation(fields: [incidenteId], references: [id], onDelete: Cascade)
+
+  @@index([incidenteId])
+  @@map("reportes_ciudadanos")
+}

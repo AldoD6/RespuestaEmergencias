@@ -1,42 +1,121 @@
-import { openDB } from 'idb';
-import { api, ApiError, type NeedDraft } from './api';
+// Cola offline de reportes de daño (IndexedDB).
+//
+// Un reporte se intenta enviar de inmediato. Si no hay red o el servidor no responde,
+// se guarda aquí con su clientId y se reenvía solo al recuperar la conexión. El
+// servidor es idempotente por clientId, así que un reintento nunca duplica.
 
-// Reportes guardados en el teléfono hasta que haya conexión.
-const dbp = openDB('emergencias', 1, {
-  upgrade(db) {
-    db.createObjectStore('outbox', { keyPath: 'client_id' });
-  },
-});
+import { openDB, type IDBPDatabase } from 'idb';
+import { ApiError, crearIncidente, esErrorTransitorio } from './api';
+import type { NuevoReporte, RespuestaCrearIncidente } from './types/dominio';
 
-export async function submitNeed(draft: NeedDraft): Promise<'sent' | 'queued'> {
+const NOMBRE_BD = 'infraalerta';
+const ALMACEN = 'cola_reportes';
+export const EVENTO_COLA = 'cola-reportes:cambio';
+
+export interface ReporteEnCola extends NuevoReporte {
+  encoladoEn: string;
+}
+
+export type ResultadoEnvio =
+  | { estado: 'enviado'; respuesta: RespuestaCrearIncidente }
+  | { estado: 'en_cola' };
+
+export interface ResultadoSincronizacion {
+  enviados: number;
+  /** El servidor los rechazó de forma definitiva (datos inválidos). Se descartan. */
+  rechazados: number;
+  restantes: number;
+}
+
+// La base antigua del reto anterior ya no se usa.
+try {
+  indexedDB.deleteDatabase('emergencias');
+} catch {
+  /* IndexedDB no disponible */
+}
+
+// Si IndexedDB no está disponible (p. ej. modo privado en algunos navegadores) la cola
+// vive en memoria: funciona mientras la pestaña siga abierta.
+const memoria = new Map<string, ReporteEnCola>();
+let conexionBd: Promise<IDBPDatabase | null> | null = null;
+
+function abrirBd(): Promise<IDBPDatabase | null> {
+  conexionBd ??= openDB(NOMBRE_BD, 1, {
+    upgrade(db) {
+      db.createObjectStore(ALMACEN, { keyPath: 'clientId' });
+    },
+  }).catch(() => null);
+  return conexionBd;
+}
+
+const avisarCambio = () => window.dispatchEvent(new Event(EVENTO_COLA));
+
+async function guardar(reporte: ReporteEnCola) {
+  const bd = await abrirBd();
+  if (bd) await bd.put(ALMACEN, reporte);
+  else memoria.set(reporte.clientId, reporte);
+  avisarCambio();
+}
+
+async function eliminar(clientId: string) {
+  const bd = await abrirBd();
+  if (bd) await bd.delete(ALMACEN, clientId);
+  else memoria.delete(clientId);
+}
+
+async function listar(): Promise<ReporteEnCola[]> {
+  const bd = await abrirBd();
+  const lista = bd ? ((await bd.getAll(ALMACEN)) as ReporteEnCola[]) : [...memoria.values()];
+  return lista.sort((a, b) => a.encoladoEn.localeCompare(b.encoladoEn));
+}
+
+export async function contarPendientes(): Promise<number> {
+  const bd = await abrirBd();
+  return bd ? bd.count(ALMACEN) : memoria.size;
+}
+
+/** Envía el reporte; si no hay red, lo deja en la cola. Lanza ApiError si el servidor lo rechaza. */
+export async function enviarReporte(reporte: NuevoReporte): Promise<ResultadoEnvio> {
   try {
-    await api('/needs', { method: 'POST', body: draft });
-    return 'sent';
+    const respuesta = await crearIncidente(reporte);
+    return { estado: 'enviado', respuesta };
   } catch (e) {
-    // Error del servidor por datos inválidos: no tiene sentido reintentar.
-    if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 429) throw e;
-    await (await dbp).put('outbox', draft);
-    return 'queued';
+    if (!esErrorTransitorio(e)) throw e;
+    await guardar({ ...reporte, encoladoEn: new Date().toISOString() });
+    return { estado: 'en_cola' };
   }
 }
 
-export async function pendingCount(): Promise<number> {
-  return (await dbp).count('outbox');
-}
+let sincronizando: Promise<ResultadoSincronizacion> | null = null;
 
-export async function flushOutbox(): Promise<number> {
-  const db = await dbp;
-  let sent = 0;
-  for (const draft of (await db.getAll('outbox')) as NeedDraft[]) {
+/** Reenvía la cola en orden. Es seguro llamarla varias veces a la vez. */
+export function sincronizarCola(): Promise<ResultadoSincronizacion> {
+  sincronizando ??= (async () => {
+    let enviados = 0;
+    let rechazados = 0;
     try {
-      await api('/needs', { method: 'POST', body: draft });
-      await db.delete('outbox', draft.client_id);
-      sent++;
-    } catch (e) {
-      if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 429) {
-        await db.delete('outbox', draft.client_id); // rechazado de forma definitiva
-      } else break; // sin red o servidor caído: se reintenta luego
+      for (const reporte of await listar()) {
+        const { encoladoEn: _omitido, ...carga } = reporte;
+        void _omitido;
+        try {
+          await crearIncidente(carga);
+          await eliminar(reporte.clientId);
+          enviados++;
+        } catch (e) {
+          if (e instanceof ApiError && !esErrorTransitorio(e)) {
+            await eliminar(reporte.clientId);
+            rechazados++;
+          } else {
+            break; // sin red o servidor caído: se reintenta luego
+          }
+        }
+      }
+    } finally {
+      sincronizando = null;
     }
-  }
-  return sent;
+    const restantes = await contarPendientes();
+    if (enviados || rechazados) avisarCambio();
+    return { enviados, rechazados, restantes };
+  })();
+  return sincronizando;
 }

@@ -2,3 +2,14 @@ node_modules/
 dist/
 server/data/
 .env
+server/.env
+*.env.local
+.DS_Store
+.vscode/
+.idea/
+*.log
+coverage/
+temp/
+*.tmp
+/prisma/migrations/*.sql
+/prisma/migrations/*.json

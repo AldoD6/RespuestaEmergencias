@@ -1,37 +1,56 @@
-﻿import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
-export default defineConfig({
-  plugins: [
-    react(),
-    VitePWA({
-      registerType: 'autoUpdate',
-      manifest: {
-        name: 'Respuesta ante Emergencias',
-        short_name: 'Emergencias',
-        lang: 'es',
-        theme_color: '#b91c1c',
-        background_color: '#ffffff',
-        display: 'standalone',
-        icons: [{ src: 'icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any maskable' }],
-      },
-      workbox: {
-        runtimeCaching: [
-          {
-            // Datos de la API: red primero, copia local si no hay conexión.
-            urlPattern: ({ url }) => url.pathname.startsWith('/api/') && !url.pathname.startsWith('/api/auth'),
-            handler: 'NetworkFirst',
-            options: { cacheName: 'api', networkTimeoutSeconds: 5 },
-          },
-          {
-            urlPattern: ({ url }) => url.hostname.endsWith('tile.openstreetmap.org'),
-            handler: 'StaleWhileRevalidate',
-            options: { cacheName: 'tiles', expiration: { maxEntries: 300 } },
-          },
-        ],
-      },
-    }),
-  ],
-  server: { proxy: { '/api': 'http://localhost:3000' } },
+export default defineConfig(({ mode }) => {
+  // Backend en el puerto 3001 (server/.env define PORT=3001). Se puede cambiar con VITE_API_URL.
+  const apiUrl = loadEnv(mode, '.', '').VITE_API_URL || 'http://localhost:3001';
+
+  return {
+    plugins: [
+      react(),
+      tailwindcss(),
+      VitePWA({
+        registerType: 'autoUpdate',
+        manifest: {
+          name: 'InfraAlerta SysInfo',
+          short_name: 'InfraAlerta',
+          description: 'Triaje y recuperación de infraestructura post-desastre. Corredor Lambayeque – Jayanca.',
+          lang: 'es',
+          theme_color: '#FFFFFF',
+          background_color: '#F4F5F7',
+          display: 'standalone',
+          icons: [{ src: 'icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any maskable' }],
+        },
+        workbox: {
+          runtimeCaching: [
+            {
+              // Datos de la API (solo GET): red primero, copia local si no hay conexión.
+              urlPattern: ({ url }) => url.pathname.startsWith('/api/') && !url.pathname.startsWith('/api/auth'),
+              handler: 'NetworkFirst',
+              options: { cacheName: 'api', networkTimeoutSeconds: 5 },
+            },
+            {
+              // Mosaicos del mapa base (CARTO Positron con clave, o Esri Light Gray).
+              urlPattern: ({ url }) => url.hostname.endsWith('basemaps.cartocdn.com') || url.hostname === 'server.arcgisonline.com',
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: 'mosaicos',
+                expiration: { maxEntries: 500 },
+                cacheableResponse: { statuses: [0, 200] },
+              },
+            },
+            {
+              // Tipografías de Google Fonts.
+              urlPattern: ({ url }) => url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com',
+              handler: 'StaleWhileRevalidate',
+              options: { cacheName: 'tipografias', cacheableResponse: { statuses: [0, 200] } },
+            },
+          ],
+        },
+      }),
+    ],
+    server: { proxy: { '/api': apiUrl } },
+  };
 });

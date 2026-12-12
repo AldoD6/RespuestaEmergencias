@@ -1,0 +1,13 @@
+.env
+.env.local
+.env.test
+.DS_Store
+node_modules/
+*.log
+coverage/
+temp/
+data/
+prisma/migrations/*.sql
+prisma/migrations/*.json
+prisma/*.db
+prisma/*.db-journal

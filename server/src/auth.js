@@ -1,50 +1,84 @@
-import jwt from 'jsonwebtoken';
-import bcrypt from 'bcryptjs';
-import { query } from './db.js';
+﻿// server/src/auth.js - JWT + Prisma
 
-function secret() {
-  const s = process.env.JWT_SECRET;
-  if (!s) throw new Error('JWT_SECRET no está definido');
-  return s;
+import bcryptjs from "bcryptjs";
+import jwt from "jsonwebtoken";
+import { prisma } from "./prisma.js";
+
+const JWT_SECRET = process.env.JWT_SECRET || "dev-secret-key";
+const JWT_EXPIRY = "7d";
+
+/**
+ * Registra un nuevo coordinador (uso interno, protegido)
+ */
+export async function registrarCoordinador(email, password, nombre) {
+  const passwordHash = await bcryptjs.hash(password, 10);
+  return prisma.usuario.create({
+    data: {
+      email,
+      password_hash: passwordHash,
+      nombre,
+      rol: "coordinador"
+    }
+  });
 }
 
+/**
+ * Login: valida credenciales y devuelve JWT
+ */
 export async function login(email, password) {
-  const [user] = await query('SELECT id, email, name, password_hash FROM users WHERE email = $1', [
-    email.toLowerCase(),
-  ]);
-  // Compara siempre para no revelar si el correo existe.
-  const hash = user?.password_hash ?? '$2a$10$invalidinvalidinvalidinvalidinvalidinvalidinvalidinvali';
-  const ok = await bcrypt.compare(password, hash);
-  if (!user || !ok) return null;
-  const token = jwt.sign({ sub: user.id, email: user.email }, secret(), { expiresIn: '12h' });
-  return { token, user: { id: user.id, email: user.email, name: user.name } };
+  const usuario = await prisma.usuario.findUnique({
+    where: { email },
+    select: { id: true, email: true, nombre: true, password_hash: true, rol: true }
+  });
+
+  if (!usuario || !(await bcryptjs.compare(password, usuario.password_hash))) {
+    return null;
+  }
+
+  const token = jwt.sign(
+    { sub: usuario.id, email: usuario.email, rol: usuario.rol },
+    JWT_SECRET,
+    { expiresIn: JWT_EXPIRY }
+  );
+
+  return { token, usuario: { id: usuario.id, email: usuario.email, nombre: usuario.nombre, rol: usuario.rol } };
 }
 
-export function readUser(req) {
-  const h = req.headers.authorization ?? '';
-  if (!h.startsWith('Bearer ')) return null;
+/**
+ * Middleware: valida JWT y adjunta usuario a req
+ */
+export function attachUser(req, res, next) {
+  const token = req.headers.authorization?.replace("Bearer ", "");
+  if (!token) {
+    req.user = null;
+    return next();
+  }
+
   try {
-    return jwt.verify(h.slice(7), secret());
-  } catch {
-    return null;
+    const decoded = jwt.verify(token, JWT_SECRET);
+    req.user = { sub: decoded.sub, email: decoded.email, rol: decoded.rol };
+    next();
+  } catch (error) {
+    res.status(401).json({ error: "Token inválido" });
   }
 }
 
-export function attachUser(req, _res, next) {
-  req.user = readUser(req);
+/**
+ * Middleware: requiere usuario autenticado como coordinador
+ */
+export function requerirCoordinador(req, res, next) {
+  if (!req.user || req.user.rol !== "coordinador") {
+    return res.status(403).json({ error: "Acceso denegado - coordinador requerido" });
+  }
   next();
 }
 
-export function requireCoordinator(req, res, next) {
-  if (!req.user) return res.status(401).json({ error: 'No autorizado' });
+/**
+ * Middleware: requiere usuario autenticado
+ */
+export function requerirAutenticacion(req, res, next) {
+  if (!req.user) {
+    return res.status(401).json({ error: "Autenticación requerida" });
+  }
   next();
-}
-
-export async function upsertUser(email, password, name = '') {
-  const hash = await bcrypt.hash(password, 10);
-  await query(
-    `INSERT INTO users (email, password_hash, name) VALUES ($1,$2,$3)
-     ON CONFLICT (email) DO UPDATE SET password_hash = EXCLUDED.password_hash, name = EXCLUDED.name`,
-    [email.toLowerCase(), hash, name],
-  );
 }

@@ -1,199 +1,685 @@
-﻿import express from 'express';
-import cors from 'cors';
-import helmet from 'helmet';
-import { rateLimit } from 'express-rate-limit';
-import { z } from 'zod';
-import { query } from './db.js';
-import { attachUser, login, requireCoordinator } from './auth.js';
-import { EMERGENCY_NUMBERS, OFFICIAL_LINKS } from './official.js';
+// server/src/app.js - Backend Express con Prisma + servicios puros
 
-const lat = z.number().min(-18.5).max(0.1); // PerÃº
-const lng = z.number().min(-81.5).max(-68.5);
-const text = (max) => z.string().trim().max(max);
+import "dotenv/config";
+import express from "express";
+import cors from "cors";
+import helmet from "helmet";
+import { rateLimit } from "express-rate-limit";
+import { z } from "zod";
 
-const needCreate = z.object({
-  client_id: z.string().uuid().optional(),
-  type: z.enum(['rescate', 'agua', 'comida', 'medicinas', 'refugio', 'otro']),
-  description: text(500).default(''),
-  people: z.number().int().min(1).max(1000).default(1),
-  urgency: z.number().int().min(1).max(3).default(2),
-  lat,
-  lng,
-  contact: text(60).default(''),
+import { attachUser, requerirCoordinador, requerirAutenticacion, login } from "./auth.js";
+import { prisma } from "./prisma.js";
+import {
+  buscarInfraestructuraCercana,
+  buscarIncidenteDuplicado
+} from "./services/geoespacial.js";
+import { calcularIndiceCriticidad } from "./services/criticidad.js";
+import { optimizarPlanRecuperacion } from "./services/optimizador.js";
+import { analizarImagenInfraestructura } from "./services/visionIa.js";
+import {
+  infraestructuraParaServicio,
+  incidenteParaServicio,
+  resumirCercanas,
+  formatearExpediente
+} from "./infra.js";
+
+// === CONSTANTES ===
+
+const ESTADOS = ["REPORTADO", "EN_EVALUACION", "APROBADO_PLAN", "EN_REPARACION", "RECUPERADO"];
+const ESTADOS_ACTIVOS = ["REPORTADO", "EN_EVALUACION", "APROBADO_PLAN"];
+const TIPOS_INCIDENTE = [
+  "VIA",
+  "PUENTE",
+  "DRENAJE",
+  "RED_ELECTRICA",
+  "ESTABLECIMIENTO_PUBLICO",
+  "AGUA_POTABLE"
+];
+
+const RADIO_DEDUPLICACION_M = 50;
+const RADIO_CRITICO_M = 500;
+const RADIO_INFLUENCIA_M = 1500;
+// ~0.001 grado de latitud = 111 m. Se usa solo para acotar consultas en la base.
+const GRADOS_CAJA_DEDUPLICACION = 0.001;
+const GRADOS_CAJA_INFRAESTRUCTURA = 0.02;
+// Limites del optimizador (la mochila 2D crece con presupuesto x cuadrillas x obras).
+const OPTIMIZADOR_MAX_PRESUPUESTO = 2_000_000;
+const OPTIMIZADOR_MAX_CUADRILLAS = 20;
+const OPTIMIZADOR_MAX_CANDIDATOS = 100;
+
+// === ESQUEMAS ZOD ===
+
+const loginSchema = z.object({
+  email: z.string().email(),
+  password: z.string().min(1).max(200)
 });
 
-const needPatch = z
-  .object({
-    status: z.enum(['pendiente', 'asignado', 'atendido', 'descartado']),
-    resource_id: z.number().int().nullable(),
-    notes: text(500),
-    urgency: z.number().int().min(1).max(3),
-  })
-  .partial();
-
-const resourceBase = z.object({
-  kind: z.enum(['refugio', 'acopio', 'vehiculo', 'voluntario', 'suministro']),
-  name: text(120).min(1),
-  description: text(500).default(''),
-  lat: lat.nullable().default(null),
-  lng: lng.nullable().default(null),
-  capacity: z.number().int().min(0).nullable().default(null),
-  available: z.number().int().min(0).nullable().default(null),
-  contact: text(60).default(''),
-  active: z.boolean().default(true),
+const triageSchema = z.object({
+  imagenBase64: z.string().min(1).max(8_000_000),
+  mimeType: z.string().default("image/jpeg"),
+  descripcionOpcional: z.string().max(1000).optional().default(""),
+  distrito: z.string().default("Lambayeque")
 });
 
-const alertCreate = z.object({
-  title: text(160).min(1),
-  body: text(2000).default(''),
-  zone: text(120).default(''),
-  source: text(160).default(''),
-  source_url: z.string().url().startsWith('https://').max(500).or(z.literal('')).default(''),
-  kind: z.enum(['aviso', 'rumor_desmentido']).default('aviso'),
+// La foto viaja comprimida como data URL (reporte offline) o como URL https.
+const fotoUrlSchema = z
+  .string()
+  .max(900_000)
+  .refine((v) => /^data:image\/[a-z+.-]+;base64,/i.test(v) || /^https?:\/\//i.test(v), {
+    message: "fotoUrl debe ser una data URL de imagen o una URL http(s)"
+  });
+
+const reporteSchema = z.object({
+  clientId: z.string().uuid().optional(),
+  tipoInfraestructura: z.enum(TIPOS_INCIDENTE),
+  gpsLat: z.number().min(-90).max(90),
+  gpsLon: z.number().min(-180).max(180),
+  fotoUrl: fotoUrlSchema.optional(),
+  descripcion: z.string().max(1000).optional().default(""),
+  distrito: z.string().min(1).max(60).optional().default("Lambayeque"),
+  triajeDiagnostico: z
+    .object({
+      severidad: z.number().min(1).max(5),
+      tituloSugerido: z.string().max(200),
+      diagnosticoTecnico: z.string().max(2000),
+      maquinariaSugerida: z.array(z.string()).max(20),
+      materialesSugeridos: z.array(z.string()).max(20),
+      costoEstimadoSoles: z.number().min(0),
+      cuadrillasRequeridas: z.number().min(1).max(3),
+      poblacionAfectadaEstimada: z.number().min(0),
+      riesgoColapso: z.string().optional(),
+      confianza: z.number().optional(),
+      modoAnalisis: z.string().optional()
+    })
+    .optional()
 });
 
-const parse = (schema, body, res) => {
-  const r = schema.safeParse(body);
-  if (!r.success) {
-    res.status(400).json({ error: 'Datos invÃ¡lidos', details: r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`) });
-    return null;
-  }
-  return r.data;
+const estadoSchema = z.object({ estado: z.enum(ESTADOS) });
+
+const optimizadorSchema = z.object({
+  presupuestoSoles: z.number().min(1).max(OPTIMIZADOR_MAX_PRESUPUESTO),
+  maxCuadrillas: z.number().int().min(1).max(OPTIMIZADOR_MAX_CUADRILLAS),
+  distrito: z.string().optional()
+});
+
+const planSchema = z.object({
+  presupuestoSoles: z.number().min(1).max(OPTIMIZADOR_MAX_PRESUPUESTO),
+  numCuadrillas: z.number().int().min(1).max(OPTIMIZADOR_MAX_CUADRILLAS),
+  obrasSeleccionadas: z.array(z.string().min(1)).min(1).max(OPTIMIZADOR_MAX_CANDIDATOS)
+});
+
+// === HELPERS ===
+
+const wrap = (fn) => (req, res, next) => {
+  Promise.resolve(fn(req, res, next)).catch(next);
 };
 
-const wrap = (fn) => (req, res, next) => fn(req, res).catch(next);
+const redondearEntre = (valor, min, max) => Math.min(max, Math.max(min, Math.round(Number(valor) || min)));
 
-// Los datos pÃºblicos no exponen contacto ni ubicaciÃ³n exacta de quien pide ayuda.
-function publicNeed(n) {
-  const { contact, notes, client_id, ...rest } = n;
-  return { ...rest, lat: Math.round(n.lat * 1000) / 1000, lng: Math.round(n.lng * 1000) / 1000 };
+function extraerImagenDeDataUrl(fotoUrl) {
+  const m = /^data:(image\/[a-z+.-]+);base64,(.+)$/i.exec(fotoUrl ?? "");
+  return m ? { mimeType: m[1], imagenBase64: m[2] } : null;
 }
 
-function updateSql(table, data, id) {
-  const keys = Object.keys(data);
-  const sets = keys.map((k, i) => `${k} = $${i + 1}`).join(', ');
-  return [`UPDATE ${table} SET ${sets}, updated_at = now() WHERE id = $${keys.length + 1} RETURNING *`, [...keys.map((k) => data[k]), id]];
+/** Gemini puede devolver decimales; las columnas son enteras. */
+function normalizarTriaje(t) {
+  return {
+    ...t,
+    severidad: redondearEntre(t.severidad, 1, 5),
+    cuadrillasRequeridas: redondearEntre(t.cuadrillasRequeridas, 1, 3),
+    costoEstimadoSoles: Math.max(0, Math.round(Number(t.costoEstimadoSoles) || 0)),
+    poblacionAfectadaEstimada: Math.max(0, Math.round(Number(t.poblacionAfectadaEstimada) || 0))
+  };
 }
+
+async function infraestructuraCercanaA(lat, lon) {
+  const filas = await prisma.infraestructuraCritica.findMany({
+    where: {
+      gpsLat: { gte: lat - GRADOS_CAJA_INFRAESTRUCTURA, lte: lat + GRADOS_CAJA_INFRAESTRUCTURA },
+      gpsLon: { gte: lon - GRADOS_CAJA_INFRAESTRUCTURA, lte: lon + GRADOS_CAJA_INFRAESTRUCTURA }
+    }
+  });
+  return buscarInfraestructuraCercana(
+    lat,
+    lon,
+    filas.map(infraestructuraParaServicio),
+    RADIO_CRITICO_M,
+    RADIO_INFLUENCIA_M
+  );
+}
+
+/** EXP-TUC-001: correlativo por distrito, verificando que el codigo no exista. */
+async function siguienteExpediente(distrito) {
+  let numero = (await prisma.incidenteDano.count({ where: { distrito } })) + 1;
+  for (let intentos = 0; intentos < 50; intentos++, numero++) {
+    const codigo = formatearExpediente(distrito, numero);
+    const existe = await prisma.incidenteDano.findFirst({
+      where: { metadata: { path: ["codigo_expediente"], equals: codigo } },
+      select: { id: true }
+    });
+    if (!existe) return codigo;
+  }
+  return `${formatearExpediente(distrito, numero)}-${Date.now() % 1000}`;
+}
+
+// === APP ===
 
 export function createApp() {
   const app = express();
-  app.set('trust proxy', 1);
+
+  app.set("trust proxy", 1);
   app.use(helmet());
-  app.use(cors({ origin: process.env.CORS_ORIGIN?.split(',') ?? true }));
-  app.use(express.json({ limit: '50kb' }));
+  app.use(
+    cors({
+      origin: process.env.CORS_ORIGIN?.split(",") || "*"
+    })
+  );
+  app.use(express.json({ limit: "10mb" }));
   app.use(attachUser);
-  app.use('/api', rateLimit({ windowMs: 60_000, limit: 300 }));
 
-  const reportLimit = rateLimit({ windowMs: 60_000, limit: 10, message: { error: 'Demasiados reportes, espere un minuto' } });
-  const loginLimit = rateLimit({ windowMs: 15 * 60_000, limit: 20, message: { error: 'Demasiados intentos' } });
+  // Rate limits
+  const generalLimit = rateLimit({
+    windowMs: 60 * 1000,
+    limit: 300,
+    message: { error: "Demasiadas solicitudes" }
+  });
 
-  app.get('/api/health', (_req, res) => res.json({ ok: true }));
+  const loginLimit = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 20,
+    message: { error: "Demasiados intentos de login" }
+  });
 
-  app.get('/api/config', (_req, res) => res.json({ emergencyNumbers: EMERGENCY_NUMBERS, officialLinks: OFFICIAL_LINKS }));
+  const triageLimit = rateLimit({
+    windowMs: 60 * 1000,
+    limit: 50,
+    message: { error: "Demasiados análisis, espere un minuto" }
+  });
 
-  app.post('/api/auth/login', loginLimit, wrap(async (req, res) => {
-    const d = parse(z.object({ email: z.string().email(), password: z.string().min(1).max(200) }), req.body, res);
-    if (!d) return;
-    const out = await login(d.email, d.password);
-    if (!out) return res.status(401).json({ error: 'Credenciales incorrectas' });
-    res.json(out);
-  }));
+  app.use("/api", generalLimit);
 
-  // ---- Necesidades ----
-  app.get('/api/needs', wrap(async (req, res) => {
-    const rows = await query(
-      `SELECT * FROM needs WHERE status IN ('pendiente','asignado')
-       ORDER BY urgency DESC, created_at ASC LIMIT 500`,
-    );
-    res.json(req.user ? rows : rows.map(publicNeed));
-  }));
+  // === HEALTH ===
 
-  app.get('/api/needs/all', requireCoordinator, wrap(async (_req, res) => {
-    res.json(await query('SELECT * FROM needs ORDER BY created_at DESC LIMIT 1000'));
-  }));
+  app.get(
+    "/api/salud",
+    wrap(async (_req, res) => {
+      try {
+        await prisma.$queryRaw`SELECT 1`;
+        res.json({
+          ok: true,
+          timestamp: new Date().toISOString(),
+          base_datos: "conectada"
+        });
+      } catch {
+        res.status(503).json({ ok: false, error: "Base de datos no disponible" });
+      }
+    })
+  );
 
-  app.post('/api/needs', reportLimit, wrap(async (req, res) => {
-    const d = parse(needCreate, req.body, res);
-    if (!d) return;
-    const rows = await query(
-      `INSERT INTO needs (client_id, type, description, people, urgency, lat, lng, contact)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-       ON CONFLICT (client_id) DO NOTHING RETURNING id`,
-      [d.client_id ?? null, d.type, d.description, d.people, d.urgency, d.lat, d.lng, d.contact],
-    );
-    // Reintento de sincronizaciÃ³n offline: ya existÃ­a, se responde igual.
-    res.status(rows.length ? 201 : 200).json({ id: rows[0]?.id ?? null, duplicate: rows.length === 0 });
-  }));
+  // === AUTENTICACIÓN ===
 
-  app.patch('/api/needs/:id', requireCoordinator, wrap(async (req, res) => {
-    const d = parse(needPatch, req.body, res);
-    if (!d || Object.keys(d).length === 0) return d && res.status(400).json({ error: 'Nada que actualizar' });
-    const [sql, params] = updateSql('needs', d, Number(req.params.id));
-    const rows = await query(sql, params);
-    rows.length ? res.json(rows[0]) : res.status(404).json({ error: 'No encontrado' });
-  }));
+  app.post(
+    "/api/auth/login",
+    loginLimit,
+    wrap(async (req, res) => {
+      const data = loginSchema.safeParse(req.body);
+      if (!data.success) {
+        return res.status(400).json({ error: "Datos inválidos", details: data.error.issues });
+      }
 
-  // ---- Recursos ----
-  app.get('/api/resources', wrap(async (req, res) => {
-    const rows = await query('SELECT * FROM resources WHERE active ORDER BY kind, name');
-    // Voluntarios y vehÃ­culos: el contacto solo lo ve el personal coordinador.
-    res.json(req.user ? rows : rows.map((r) => (['voluntario', 'vehiculo'].includes(r.kind) ? { ...r, contact: '' } : r)));
-  }));
+      const result = await login(data.data.email, data.data.password);
+      if (!result) {
+        return res.status(401).json({ error: "Credenciales incorrectas" });
+      }
 
-  app.post('/api/resources', requireCoordinator, wrap(async (req, res) => {
-    const d = parse(resourceBase, req.body, res);
-    if (!d) return;
-    const rows = await query(
-      `INSERT INTO resources (kind,name,description,lat,lng,capacity,available,contact,active)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
-      [d.kind, d.name, d.description, d.lat, d.lng, d.capacity, d.available, d.contact, d.active],
-    );
-    res.status(201).json(rows[0]);
-  }));
+      res.json(result);
+    })
+  );
 
-  app.patch('/api/resources/:id', requireCoordinator, wrap(async (req, res) => {
-    const d = parse(resourceBase.partial().strict(), req.body, res);
-    if (!d || Object.keys(d).length === 0) return d && res.status(400).json({ error: 'Nada que actualizar' });
-    const [sql, params] = updateSql('resources', d, Number(req.params.id));
-    const rows = await query(sql, params);
-    rows.length ? res.json(rows[0]) : res.status(404).json({ error: 'No encontrado' });
-  }));
+  app.get(
+    "/api/auth/perfil",
+    requerirAutenticacion,
+    wrap(async (req, res) => {
+      const usuario = await prisma.usuario.findUnique({
+        where: { id: req.user.sub },
+        select: { id: true, email: true, nombre: true, rol: true }
+      });
+      if (!usuario) return res.status(404).json({ error: "Usuario no encontrado" });
+      res.json(usuario);
+    })
+  );
 
-  // ---- Avisos de la comunidad (publicados por coordinadores) ----
-  app.get('/api/alerts', wrap(async (_req, res) => {
-    res.json(await query('SELECT id,title,body,zone,source,source_url,kind,created_at FROM alerts ORDER BY created_at DESC LIMIT 100'));
-  }));
+  // === RESUMEN / KPIs ===
 
-  app.post('/api/alerts', requireCoordinator, wrap(async (req, res) => {
-    const d = parse(alertCreate, req.body, res);
-    if (!d) return;
-    const rows = await query(
-      `INSERT INTO alerts (title,body,zone,source,source_url,kind,author_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
-      [d.title, d.body, d.zone, d.source, d.source_url, d.kind, req.user.sub],
-    );
-    res.status(201).json(rows[0]);
-  }));
+  app.get(
+    "/api/resumen",
+    wrap(async (_req, res) => {
+      const activos = await prisma.incidenteDano.findMany({
+        where: { estado: { in: ESTADOS_ACTIVOS } },
+        select: {
+          indiceCriticidad: true,
+          poblacionAfectada: true,
+          costoEstimadoSoles: true,
+          distrito: true
+        }
+      });
 
-  app.delete('/api/alerts/:id', requireCoordinator, wrap(async (req, res) => {
-    await query('DELETE FROM alerts WHERE id = $1', [Number(req.params.id)]);
-    res.status(204).end();
-  }));
+      const incidentesPorDistrito = {};
+      for (const i of activos) {
+        incidentesPorDistrito[i.distrito] = (incidentesPorDistrito[i.distrito] || 0) + 1;
+      }
 
-  // ---- InformaciÃ³n oficial (feeds) ----
-  app.get('/api/official', wrap(async (_req, res) => {
-    res.json(await query('SELECT source,title,link,summary,published_at FROM official_items ORDER BY COALESCE(published_at, fetched_at) DESC LIMIT 50'));
-  }));
+      const obrasRecuperadas = await prisma.incidenteDano.count({ where: { estado: "RECUPERADO" } });
 
-  // Producción: sirve la PWA compilada (carpeta web/dist) desde el mismo servidor.
-  if (process.env.STATIC_DIR) {
-    app.use(express.static(process.env.STATIC_DIR));
-    app.get(/^(?!\/api).*/, (_req, res) => res.sendFile('index.html', { root: process.env.STATIC_DIR }));
-  }
+      res.json({
+        totalIncidentesActivos: activos.length,
+        incidentesCriticos: activos.filter((i) => i.indiceCriticidad >= 75).length,
+        obrasRecuperadas,
+        poblacionTotalAfectada: activos.reduce((s, i) => s + (i.poblacionAfectada || 0), 0),
+        presupuestoTotalRequerido: activos.reduce((s, i) => s + (i.costoEstimadoSoles || 0), 0),
+        incidentesPorDistrito
+      });
+    })
+  );
+
+  // === INFRAESTRUCTURA CRÍTICA ===
+
+  app.get(
+    "/api/infraestructura-critica",
+    wrap(async (req, res) => {
+      const { distrito, tipo } = req.query;
+
+      const infraestructuras = await prisma.infraestructuraCritica.findMany({
+        where: {
+          ...(typeof distrito === "string" && distrito && { distrito }),
+          ...(typeof tipo === "string" && tipo && { tipo })
+        },
+        orderBy: { createdAt: "desc" }
+      });
+
+      res.json(infraestructuras);
+    })
+  );
+
+  // === INCIDENTES ===
+
+  app.get(
+    "/api/incidentes",
+    wrap(async (req, res) => {
+      const { distrito, estado, tipo } = req.query;
+
+      const incidentes = await prisma.incidenteDano.findMany({
+        where: {
+          ...(typeof distrito === "string" && distrito && { distrito }),
+          ...(typeof estado === "string" && estado && { estado }),
+          ...(typeof tipo === "string" && tipo && { tipoInfraestructura: tipo })
+        },
+        orderBy: { indiceCriticidad: "desc" },
+        take: 500
+      });
+
+      res.json(incidentes);
+    })
+  );
+
+  app.get(
+    "/api/incidentes/:id",
+    wrap(async (req, res) => {
+      const incidente = await prisma.incidenteDano.findUnique({
+        where: { id: req.params.id },
+        include: {
+          reportesCiudadanos: { orderBy: { createdAt: "asc" } },
+          planRecuperacion: true
+        }
+      });
+
+      if (!incidente) {
+        return res.status(404).json({ error: "Incidente no encontrado" });
+      }
+
+      res.json({
+        ...incidente,
+        infraestructurasCercanas: incidente.metadata?.infraestructura_cercana_500m || []
+      });
+    })
+  );
+
+  // === TRIAJE CON IA DE VISIÓN ===
+
+  app.post(
+    "/api/triaje-imagen",
+    triageLimit,
+    wrap(async (req, res) => {
+      const data = triageSchema.safeParse(req.body);
+      if (!data.success) {
+        return res.status(400).json({ error: "Datos inválidos", details: data.error.issues });
+      }
+
+      const analisis = await analizarImagenInfraestructura(data.data);
+      res.json(analisis);
+    })
+  );
+
+  // === POST INCIDENTE (OFFLINE-FIRST, IDEMPOTENTE POR clientId) ===
+
+  app.post(
+    "/api/incidentes",
+    wrap(async (req, res) => {
+      const parsed = reporteSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: "Datos inválidos", details: parsed.error.issues });
+      }
+      const datos = parsed.data;
+
+      // 1. Idempotencia: un reintento con el mismo clientId devuelve el incidente ya creado.
+      const respuestaRepetida = async () => {
+        const previo = await prisma.reporteCiudadano.findUnique({
+          where: { clientId: datos.clientId },
+          include: { incidente: true }
+        });
+        if (!previo) return null;
+        return {
+          repetido: true,
+          fusionado: previo.incidente.numeroReportes > 1,
+          incidente: previo.incidente
+        };
+      };
+
+      if (datos.clientId) {
+        const previo = await respuestaRepetida();
+        if (previo) return res.status(200).json(previo);
+      }
+
+      // 2. Triaje: el del cliente, o el servidor (con la foto si viene como data URL).
+      let triaje = datos.triajeDiagnostico;
+      if (!triaje) {
+        const imagen = extraerImagenDeDataUrl(datos.fotoUrl);
+        triaje = await analizarImagenInfraestructura({
+          imagenBase64: imagen?.imagenBase64 ?? "",
+          mimeType: imagen?.mimeType ?? "image/jpeg",
+          descripcionOpcional: datos.descripcion,
+          distrito: datos.distrito
+        });
+      }
+      triaje = normalizarTriaje(triaje);
+
+      const metadataTriaje = {
+        modoAnalisis: triaje.modoAnalisis ?? null,
+        confianza: triaje.confianza ?? null,
+        riesgoColapso: triaje.riesgoColapso ?? null,
+        tituloSugerido: triaje.tituloSugerido ?? null
+      };
+
+      const cercana = await infraestructuraCercanaA(datos.gpsLat, datos.gpsLon);
+
+      // 3. Deduplicación: mismo tipo dentro de 50 m de un incidente activo.
+      const candidatos = await prisma.incidenteDano.findMany({
+        where: {
+          estado: { in: ESTADOS_ACTIVOS },
+          tipoInfraestructura: datos.tipoInfraestructura,
+          gpsLat: {
+            gte: datos.gpsLat - GRADOS_CAJA_DEDUPLICACION,
+            lte: datos.gpsLat + GRADOS_CAJA_DEDUPLICACION
+          },
+          gpsLon: {
+            gte: datos.gpsLon - GRADOS_CAJA_DEDUPLICACION,
+            lte: datos.gpsLon + GRADOS_CAJA_DEDUPLICACION
+          }
+        }
+      });
+
+      const duplicado = buscarIncidenteDuplicado(
+        datos.gpsLat,
+        datos.gpsLon,
+        datos.tipoInfraestructura,
+        candidatos.map(incidenteParaServicio),
+        RADIO_DEDUPLICACION_M
+      );
+
+      try {
+        if (duplicado) {
+          // === FUSIONAR ===
+          const existente = candidatos.find((c) => c.id === duplicado.id);
+          const numeroReportes = existente.numeroReportes + 1;
+          const severidad = Math.max(existente.severidad, triaje.severidad);
+          const poblacionAfectada = Math.max(existente.poblacionAfectada, triaje.poblacionAfectadaEstimada);
+
+          const criticidad = calcularIndiceCriticidad({
+            severidad,
+            infraestructurasCercanas: cercana,
+            poblacionAfectada,
+            cantidadReportes: numeroReportes
+          });
+
+          const [, incidente] = await prisma.$transaction([
+            prisma.reporteCiudadano.create({
+              data: {
+                incidenteId: existente.id,
+                fotoUrl: datos.fotoUrl || "",
+                gpsLat: datos.gpsLat,
+                gpsLon: datos.gpsLon,
+                clientId: datos.clientId,
+                reporterId: req.user?.sub,
+                estadoSincronizacion: "SINCRONIZADO",
+                metadata_triaje: metadataTriaje
+              }
+            }),
+            prisma.incidenteDano.update({
+              where: { id: existente.id },
+              data: {
+                numeroReportes,
+                severidad,
+                poblacionAfectada,
+                indiceCriticidad: criticidad.indice,
+                metadata: {
+                  ...(existente.metadata ?? {}),
+                  infraestructura_cercana_500m: resumirCercanas(cercana),
+                  desglose_criticidad: criticidad.desglose
+                }
+              }
+            })
+          ]);
+
+          return res.status(200).json({ fusionado: true, repetido: false, incidente });
+        }
+
+        // === CREAR NUEVO ===
+        const criticidad = calcularIndiceCriticidad({
+          severidad: triaje.severidad,
+          infraestructurasCercanas: cercana,
+          poblacionAfectada: triaje.poblacionAfectadaEstimada,
+          cantidadReportes: 1
+        });
+
+        const incidente = await prisma.incidenteDano.create({
+          data: {
+            tipoInfraestructura: datos.tipoInfraestructura,
+            severidad: triaje.severidad,
+            diagnostico: triaje.diagnosticoTecnico,
+            costoEstimadoSoles: triaje.costoEstimadoSoles,
+            poblacionAfectada: triaje.poblacionAfectadaEstimada,
+            cuadrillasRequeridas: triaje.cuadrillasRequeridas,
+            gpsLat: datos.gpsLat,
+            gpsLon: datos.gpsLon,
+            indiceCriticidad: criticidad.indice,
+            numeroReportes: 1,
+            estado: "REPORTADO",
+            distrito: datos.distrito,
+            maquinariaMateriales: {
+              maquinaria: triaje.maquinariaSugerida,
+              materiales: triaje.materialesSugeridos
+            },
+            metadata: {
+              codigo_expediente: await siguienteExpediente(datos.distrito),
+              titulo: triaje.tituloSugerido,
+              infraestructura_cercana_500m: resumirCercanas(cercana),
+              desglose_criticidad: criticidad.desglose
+            },
+            reportesCiudadanos: {
+              create: {
+                fotoUrl: datos.fotoUrl || "",
+                gpsLat: datos.gpsLat,
+                gpsLon: datos.gpsLon,
+                clientId: datos.clientId,
+                reporterId: req.user?.sub,
+                estadoSincronizacion: "SINCRONIZADO",
+                metadata_triaje: metadataTriaje
+              }
+            }
+          }
+        });
+
+        return res.status(201).json({ fusionado: false, repetido: false, incidente });
+      } catch (error) {
+        // Dos envíos simultáneos con el mismo clientId: el segundo choca con la restricción única.
+        if (error?.code === "P2002" && datos.clientId) {
+          const previo = await respuestaRepetida();
+          if (previo) return res.status(200).json(previo);
+        }
+        throw error;
+      }
+    })
+  );
+
+  // === ACTUALIZAR ESTADO INCIDENTE ===
+
+  app.patch(
+    "/api/incidentes/:id/estado",
+    requerirCoordinador,
+    wrap(async (req, res) => {
+      const data = estadoSchema.safeParse(req.body);
+      if (!data.success) {
+        return res.status(400).json({ error: "Estado inválido" });
+      }
+
+      try {
+        const incidente = await prisma.incidenteDano.update({
+          where: { id: req.params.id },
+          data: { estado: data.data.estado }
+        });
+        res.json(incidente);
+      } catch (error) {
+        if (error?.code === "P2025") return res.status(404).json({ error: "Incidente no encontrado" });
+        throw error;
+      }
+    })
+  );
+
+  // === SIMULADOR / OPTIMIZADOR ===
+
+  app.post(
+    "/api/simulador/optimizar",
+    wrap(async (req, res) => {
+      const data = optimizadorSchema.safeParse(req.body);
+      if (!data.success) {
+        return res.status(400).json({ error: "Datos inválidos", details: data.error.issues });
+      }
+
+      const incidentesElegibles = await prisma.incidenteDano.findMany({
+        where: {
+          estado: { in: ESTADOS_ACTIVOS },
+          ...(data.data.distrito && { distrito: data.data.distrito })
+        },
+        orderBy: { indiceCriticidad: "desc" },
+        take: OPTIMIZADOR_MAX_CANDIDATOS
+      });
+
+      res.json(
+        optimizarPlanRecuperacion(incidentesElegibles, data.data.presupuestoSoles, data.data.maxCuadrillas)
+      );
+    })
+  );
+
+  // === PLANES DE RECUPERACIÓN ===
+
+  app.get(
+    "/api/planes",
+    wrap(async (_req, res) => {
+      const planes = await prisma.planRecuperacion.findMany({
+        orderBy: { fechaGeneracion: "desc" },
+        take: 100
+      });
+      res.json(planes);
+    })
+  );
+
+  app.post(
+    "/api/planes",
+    requerirCoordinador,
+    wrap(async (req, res) => {
+      const data = planSchema.safeParse(req.body);
+      if (!data.success) {
+        return res.status(400).json({ error: "Datos inválidos", details: data.error.issues });
+      }
+      const { presupuestoSoles, numCuadrillas, obrasSeleccionadas } = data.data;
+      const ids = [...new Set(obrasSeleccionadas)];
+
+      // El servidor recalcula todo a partir de la base; no confía en cifras del cliente.
+      const obras = await prisma.incidenteDano.findMany({
+        where: { id: { in: ids }, estado: { in: ESTADOS_ACTIVOS } }
+      });
+      if (obras.length !== ids.length) {
+        return res.status(422).json({ error: "Hay obras inexistentes o que ya no están activas" });
+      }
+
+      const costo = obras.reduce((s, o) => s + o.costoEstimadoSoles, 0);
+      const cuadrillas = obras.reduce((s, o) => s + o.cuadrillasRequeridas, 0);
+      if (costo > presupuestoSoles) {
+        return res.status(422).json({ error: "Las obras superan el presupuesto indicado" });
+      }
+      if (cuadrillas > numCuadrillas) {
+        return res.status(422).json({ error: "Las obras superan las cuadrillas indicadas" });
+      }
+
+      const criticidadTotal = await prisma.incidenteDano.aggregate({
+        where: { estado: { in: ESTADOS_ACTIVOS } },
+        _sum: { indiceCriticidad: true }
+      });
+      const sumaSeleccion = obras.reduce((s, o) => s + o.indiceCriticidad, 0);
+      const indiceRecuperacion = criticidadTotal._sum.indiceCriticidad
+        ? Math.round((sumaSeleccion / criticidadTotal._sum.indiceCriticidad) * 100)
+        : 0;
+
+      const plan = await prisma.$transaction(async (tx) => {
+        const creado = await tx.planRecuperacion.create({
+          data: {
+            presupuestoSoles,
+            numCuadrillas,
+            indiceRecuperacion,
+            poblacionBeneficiada: obras.reduce((s, o) => s + o.poblacionAfectada, 0),
+            obrasSeleccionadas: obras.map((o) => ({
+              id: o.id,
+              codigoExpediente: o.metadata?.codigo_expediente ?? null,
+              tipoInfraestructura: o.tipoInfraestructura,
+              distrito: o.distrito,
+              costoEstimadoSoles: o.costoEstimadoSoles,
+              cuadrillasRequeridas: o.cuadrillasRequeridas,
+              indiceCriticidad: o.indiceCriticidad
+            }))
+          }
+        });
+        await tx.incidenteDano.updateMany({
+          where: { id: { in: ids } },
+          data: { estado: "APROBADO_PLAN", cuadrilla_asignada_id: creado.id }
+        });
+        return creado;
+      });
+
+      res.status(201).json(plan);
+    })
+  );
+
+  // === ERROR HANDLER ===
 
   app.use((err, _req, res, _next) => {
+    if (err?.type === "entity.parse.failed") {
+      return res.status(400).json({ error: "JSON inválido" });
+    }
+    if (err?.type === "entity.too.large") {
+      return res.status(413).json({ error: "La solicitud es demasiado grande" });
+    }
     console.error(err);
-    res.status(500).json({ error: 'Error interno' });
+    res.status(500).json({ error: "Error interno del servidor" });
   });
 
   return app;

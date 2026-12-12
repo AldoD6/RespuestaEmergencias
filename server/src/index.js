@@ -1,22 +1,31 @@
-import { createApp } from './app.js';
-import { initDb } from './db.js';
-import { upsertUser } from './auth.js';
-import { startOfficialRefresh } from './official.js';
+﻿// server/src/index.js
 
-if (!process.env.JWT_SECRET) {
-  console.error('Falta JWT_SECRET. Ejemplo: $env:JWT_SECRET="una-clave-larga-y-aleatoria"');
-  process.exit(1);
-}
+import "dotenv/config";
+import { createApp } from "./app.js";
+import { prisma } from "./prisma.js";
 
-await initDb();
+const app = createApp();
+const PORT = process.env.PORT || 3000;
 
-// Crea o actualiza el primer coordinador desde variables de entorno.
-if (process.env.ADMIN_EMAIL && process.env.ADMIN_PASSWORD) {
-  await upsertUser(process.env.ADMIN_EMAIL, process.env.ADMIN_PASSWORD, 'Coordinador');
-  console.log(`Coordinador listo: ${process.env.ADMIN_EMAIL}`);
-}
+const server = app.listen(PORT, () => {
+  console.log(`✅ InfraAlerta SysInfo escuchando en puerto ${PORT}`);
+});
 
-startOfficialRefresh();
+// Graceful shutdown
+process.on("SIGTERM", async () => {
+  console.log("SIGTERM recibido, cerrando...");
+  server.close(async () => {
+    await prisma.$disconnect();
+    process.exit(0);
+  });
+});
 
-const port = Number(process.env.PORT ?? 3000);
-createApp().listen(port, () => console.log(`API en http://localhost:${port}`));
+process.on("SIGINT", async () => {
+  console.log("SIGINT recibido, cerrando...");
+  server.close(async () => {
+    await prisma.$disconnect();
+    process.exit(0);
+  });
+});
+
+export { app };

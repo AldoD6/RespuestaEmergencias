@@ -1,114 +1,208 @@
-import { useCallback, useEffect, useState } from 'react';
-import { api, getToken, setToken, type Alert, type AppConfig, type Need, type OfficialItem, type Resource } from './api';
-import { flushOutbox, pendingCount } from './outbox';
-import { MapView } from './MapView';
-import { ReportForm } from './ReportForm';
-import { Info } from './Info';
-import { Coordination } from './Coordination';
-import { Login } from './Login';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { ListChecks, Map as IconoMapa } from 'lucide-react';
+import type { FiltroDistrito } from './types/dominio';
+import { GROSOR_TRAZO } from './lib/iconos';
+import { useConexion } from './hooks/useConexion';
+import { useDatos } from './hooks/useDatos';
+import { useSesion } from './hooks/useSesion';
+import { useSimulador } from './hooks/useSimulador';
+import { BarraSuperior } from './components/BarraSuperior';
+import { FichaIncidente } from './components/FichaIncidente';
+import { ModalLogin } from './components/ModalLogin';
+import { ModalReporte } from './components/ModalReporte';
+import { PanelOperativo, type Pestana } from './components/PanelOperativo';
+import { PanelSimulador } from './components/PanelSimulador';
+import { PanelTriaje } from './components/PanelTriaje';
 
-type Tab = 'mapa' | 'ayuda' | 'avisos' | 'coord';
+// Leaflet y el renderizador de íconos se cargan aparte para no bloquear el panel y la barra.
+const MapaOperaciones = lazy(() => import('./components/MapaOperaciones').then((m) => ({ default: m.MapaOperaciones })));
 
-export interface Data {
-  needs: Need[];
-  resources: Resource[];
-  alerts: Alert[];
-  official: OfficialItem[];
-  config: AppConfig | null;
-}
-
-const empty: Data = { needs: [], resources: [], alerts: [], official: [], config: null };
+type VistaMovil = 'mapa' | 'panel';
+type Modal = null | 'reporte' | 'login';
 
 export function App() {
-  const [tab, setTab] = useState<Tab>('mapa');
-  const [data, setData] = useState<Data>(empty);
-  const [authed, setAuthed] = useState(!!getToken());
-  const [online, setOnline] = useState(navigator.onLine);
-  const [pending, setPending] = useState(0);
+  const datos = useDatos();
+  const sesion = useSesion();
+  const { recargar } = datos;
+  const conexion = useConexion(useCallback(() => void recargar(), [recargar]));
 
-  const refresh = useCallback(async () => {
-    const [needs, resources, alerts, official, config] = await Promise.allSettled([
-      api<Need[]>('/needs'),
-      api<Resource[]>('/resources'),
-      api<Alert[]>('/alerts'),
-      api<OfficialItem[]>('/official'),
-      api<AppConfig>('/config'),
-    ]);
-    // Si una petición falla (sin red) se conserva lo último que se tenía.
-    setData((d) => ({
-      needs: needs.status === 'fulfilled' ? needs.value : d.needs,
-      resources: resources.status === 'fulfilled' ? resources.value : d.resources,
-      alerts: alerts.status === 'fulfilled' ? alerts.value : d.alerts,
-      official: official.status === 'fulfilled' ? official.value : d.official,
-      config: config.status === 'fulfilled' ? config.value : d.config,
-    }));
-    setAuthed(!!getToken());
-  }, []);
+  const [distrito, setDistrito] = useState<FiltroDistrito>('Todos');
+  const [pestana, setPestana] = useState<Pestana>('triaje');
+  const [vistaMovil, setVistaMovil] = useState<VistaMovil>('mapa');
+  const [seleccionId, setSeleccionId] = useState<string | null>(null);
+  const [fichaId, setFichaId] = useState<string | null>(null);
+  const [modal, setModal] = useState<Modal>(null);
 
-  const sync = useCallback(async () => {
-    if (await flushOutbox()) await refresh();
-    setPending(await pendingCount());
-  }, [refresh]);
+  const simulandoActivo = pestana === 'simulador';
+  const sim = useSimulador(simulandoActivo, distrito, datos.version);
 
+  // Triaje: incidentes pendientes del ámbito elegido, de mayor a menor criticidad.
+  const incidentesVisibles = useMemo(
+    () =>
+      datos.incidentes
+        .filter((i) => i.estado !== 'RECUPERADO' && (distrito === 'Todos' || i.distrito === distrito))
+        .sort((a, b) => b.indiceCriticidad - a.indiceCriticidad),
+    [datos.incidentes, distrito],
+  );
+
+  const infraestructuraVisible = useMemo(
+    () => datos.infraestructura.filter((f) => distrito === 'Todos' || f.distrito === distrito),
+    [datos.infraestructura, distrito],
+  );
+
+  const aprobadosIds = useMemo(
+    () => (simulandoActivo && sim.resultado ? new Set(sim.resultado.seleccionados.map((o) => o.id)) : null),
+    [simulandoActivo, sim.resultado],
+  );
+
+  const fichaBase = useMemo(
+    () => (fichaId ? (datos.incidentes.find((i) => i.id === fichaId) ?? null) : null),
+    [fichaId, datos.incidentes],
+  );
+
+  // Si el incidente de la ficha desaparece (p. ej. otro usuario lo eliminó), se cierra.
   useEffect(() => {
-    refresh();
-    sync();
-    const timer = setInterval(() => {
-      refresh();
-      sync();
-    }, 30_000);
-    const on = () => {
-      setOnline(true);
-      sync();
-    };
-    const off = () => setOnline(false);
-    window.addEventListener('online', on);
-    window.addEventListener('offline', off);
-    return () => {
-      clearInterval(timer);
-      window.removeEventListener('online', on);
-      window.removeEventListener('offline', off);
-    };
-  }, [refresh, sync]);
+    if (fichaId && !datos.cargando && !fichaBase) setFichaId(null);
+  }, [fichaId, fichaBase, datos.cargando]);
 
-  const logout = () => {
-    setToken(null);
-    setAuthed(false);
-    setTab('mapa');
-    refresh();
+  const cambiarDistrito = (d: FiltroDistrito) => {
+    setDistrito(d);
+    const sel = datos.incidentes.find((i) => i.id === seleccionId);
+    if (sel && d !== 'Todos' && sel.distrito !== d) {
+      setSeleccionId(null);
+      setFichaId(null);
+    }
+  };
+
+  const abrirFicha = (id: string) => {
+    setSeleccionId(id);
+    setFichaId(id);
+    setPestana('triaje');
+  };
+
+  const alClicMarcador = (id: string) => {
+    abrirFicha(id);
+    setVistaMovil('panel');
+  };
+
+  const verEnMapa = (id: string) => {
+    setSeleccionId(id);
+    setVistaMovil('mapa');
+  };
+
+  const deseleccionar = () => {
+    setSeleccionId(null);
+    setFichaId(null);
   };
 
   return (
-    <div className="app">
-      <header>
-        <h1>Respuesta ante Emergencias</h1>
-        {data.config && (
-          <div className="numbers">
-            {data.config.emergencyNumbers.map((n) => (
-              <a key={n.number} href={`tel:${n.number}`}>
-                {n.name}: <b>{n.number}</b>
-              </a>
-            ))}
-          </div>
-        )}
-        {!online && <div className="banner">Sin conexión. Los reportes se guardan y se envían al volver la red.</div>}
-        {pending > 0 && <div className="banner">{pending} reporte(s) pendiente(s) de envío.</div>}
-      </header>
+    <div className="flex h-dvh flex-col bg-lienzo text-tinta">
+      <BarraSuperior
+        resumen={datos.resumen}
+        usuario={sesion.usuario}
+        enLinea={conexion.enLinea}
+        pendientes={conexion.pendientes}
+        sincronizando={conexion.sincronizando}
+        onSincronizar={() => void conexion.sincronizar()}
+        onReportar={() => setModal('reporte')}
+        onAbrirLogin={() => setModal('login')}
+        onSalir={sesion.salir}
+      />
 
-      <main>
-        {tab === 'mapa' && <MapView data={data} authed={authed} />}
-        {tab === 'ayuda' && <ReportForm onDone={() => { sync(); refresh(); }} />}
-        {tab === 'avisos' && <Info data={data} />}
-        {tab === 'coord' &&
-          (authed ? <Coordination data={data} refresh={refresh} onLogout={logout} /> : <Login onDone={() => { setAuthed(true); refresh(); }} />)}
+      {(datos.error || conexion.aviso) && (
+        <div role="status" className="no-imprimir shrink-0 border-b border-borde bg-superficie px-4 py-1.5 text-xs text-tinta-2">
+          {conexion.aviso ?? datos.error}
+        </div>
+      )}
+
+      <main className="no-imprimir grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)] lg:grid-cols-[64%_36%]">
+        <section aria-label="Mapa de operaciones" className={`${vistaMovil === 'mapa' ? 'block' : 'hidden'} min-h-0 lg:block`}>
+          <Suspense fallback={<div className="grid h-full place-items-center text-sm text-tinta-2">Cargando mapa…</div>}>
+            <MapaOperaciones
+              incidentes={incidentesVisibles}
+              infraestructura={infraestructuraVisible}
+              distrito={distrito}
+              onDistrito={cambiarDistrito}
+              seleccionId={seleccionId}
+              onSeleccionar={alClicMarcador}
+              onDeseleccionar={deseleccionar}
+              aprobadosIds={aprobadosIds}
+            />
+          </Suspense>
+        </section>
+
+        <aside
+          aria-label="Panel operativo"
+          className={`${vistaMovil === 'panel' ? 'block' : 'hidden'} min-h-0 border-l border-borde lg:block`}
+        >
+          <PanelOperativo pestana={pestana} onPestana={setPestana} totalIncidentes={incidentesVisibles.length}>
+            {pestana === 'triaje' ? (
+              fichaBase ? (
+                <FichaIncidente
+                  base={fichaBase}
+                  esCoordinador={sesion.esCoordinador}
+                  onVolver={() => setFichaId(null)}
+                  onVerEnMapa={() => verEnMapa(fichaBase.id)}
+                  onEstadoCambiado={() => void recargar()}
+                />
+              ) : (
+                <PanelTriaje
+                  incidentes={incidentesVisibles}
+                  cargando={datos.cargando}
+                  seleccionId={seleccionId}
+                  onSeleccionar={setSeleccionId}
+                  onAbrirFicha={abrirFicha}
+                  onVerEnMapa={verEnMapa}
+                />
+              )
+            ) : (
+              <PanelSimulador
+                sim={sim}
+                distrito={distrito}
+                esCoordinador={sesion.esCoordinador}
+                seleccionId={seleccionId}
+                onSeleccionar={setSeleccionId}
+                onAbrirFicha={abrirFicha}
+                onAbrirLogin={() => setModal('login')}
+                onPlanGuardado={() => void recargar()}
+              />
+            )}
+          </PanelOperativo>
+        </aside>
       </main>
 
-      <nav>
-        <button className={tab === 'mapa' ? 'on' : ''} onClick={() => setTab('mapa')}>Mapa</button>
-        <button className={tab === 'ayuda' ? 'on sos' : 'sos'} onClick={() => setTab('ayuda')}>Pedir ayuda</button>
-        <button className={tab === 'avisos' ? 'on' : ''} onClick={() => setTab('avisos')}>Avisos</button>
-        <button className={tab === 'coord' ? 'on' : ''} onClick={() => setTab('coord')}>Coordinación</button>
+      {/* Navegación móvil: Mapa / Panel */}
+      <nav aria-label="Vista" className="no-imprimir flex shrink-0 border-t border-borde bg-superficie pb-[env(safe-area-inset-bottom)] lg:hidden">
+        {(
+          [
+            ['mapa', 'Mapa', IconoMapa],
+            ['panel', 'Panel', ListChecks],
+          ] as const
+        ).map(([id, texto, Icono]) => (
+          <button
+            key={id}
+            type="button"
+            aria-current={vistaMovil === id ? 'page' : undefined}
+            onClick={() => setVistaMovil(id)}
+            className={`flex h-12 flex-1 items-center justify-center gap-2 border-t-2 text-sm font-semibold ${
+              vistaMovil === id ? 'border-tinta text-tinta' : 'border-transparent text-tinta-2'
+            }`}
+          >
+            <Icono size={18} strokeWidth={GROSOR_TRAZO} aria-hidden="true" />
+            {texto}
+          </button>
+        ))}
       </nav>
+
+      {modal === 'reporte' && (
+        <ModalReporte
+          distritoInicial={distrito}
+          enLinea={conexion.enLinea}
+          onCerrar={() => setModal(null)}
+          onRegistrado={() => void recargar()}
+        />
+      )}
+      {modal === 'login' && <ModalLogin onEntrar={sesion.entrar} onCerrar={() => setModal(null)} />}
     </div>
   );
 }
