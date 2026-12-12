@@ -203,6 +203,7 @@ function PanelCentroOperaciones() {
                   onSeleccionar={setSeleccionId}
                   onAbrirFicha={abrirFicha}
                   onVerEnMapa={verEnMapa}
+                  onActualizar={() => void recargar()}
                 />
               )
             ) : (

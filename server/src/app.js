@@ -269,6 +269,10 @@ export function createApp() {
   app.get(
     "/api/resumen",
     wrap(async (_req, res) => {
+      res.set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+      res.set("Pragma", "no-cache");
+      res.set("Expires", "0");
+      
       const activos = await prisma.incidenteDano.findMany({
         where: { estado: { in: ESTADOS_ACTIVOS } },
         select: {
@@ -321,6 +325,10 @@ export function createApp() {
   app.get(
     "/api/incidentes",
     wrap(async (req, res) => {
+      res.set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+      res.set("Pragma", "no-cache");
+      res.set("Expires", "0");
+      
       const { distrito, estado, tipo } = req.query;
 
       const incidentes = await prisma.incidenteDano.findMany({

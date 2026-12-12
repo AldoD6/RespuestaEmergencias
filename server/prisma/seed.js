@@ -41,12 +41,12 @@ const INFRAESTRUCTURA = [
   ["Captación de Agua Potable Jayanca", "agua_potable", -6.397, -79.818, 14000, "Jayanca"],
   ["Puente Jayanca sobre Quebrada", "puente", -6.39, -79.815, 5400, "Jayanca"],
 
-  // CHICLAYO - 5 puntos de infraestructura crítica
-  ["Hospital Regional de Lambayeque (Chiclayo)", "hospital", -6.7745, -79.8415, 85000, "Chiclayo"],
-  ["Hospital Las Mercedes", "hospital", -6.7698, -79.8382, 42000, "Chiclayo"],
-  ["Parque Principal / Municipalidad Provincial de Chiclayo", "colegio", -6.7724, -79.8388, 35000, "Chiclayo"],
-  ["Av. Salaverry / Drenaje Pluvial", "drenaje", -6.7658, -79.8402, 28000, "Chiclayo"],
-  ["Estación de Bombeo Chiclayo", "agua_potable", -6.7805, -79.8295, 72000, "Chiclayo"]
+  // CHICLAYO - 5 puntos de infraestructura critica con coordenadas reales
+  ["Hospital Regional de Lambayeque (Chiclayo)", "hospital", -6.7631, -79.8625, 85000, "Chiclayo"],
+  ["Hospital Las Mercedes", "hospital", -6.7745, -79.8407, 42000, "Chiclayo"],
+  ["USAT - Universidad Santo Toribio de Mogrovejo", "colegio", -6.7606, -79.8631, 35000, "Chiclayo"],
+  ["Av. Salaverry / Drenaje Pluvial Principal", "drenaje", -6.7658, -79.8402, 28000, "Chiclayo"],
+  ["Estacion de Bombeo El Milagro", "agua_potable", -6.7805, -79.8295, 72000, "Chiclayo"]
 ];
 
 // Cada incidente: tipo, severidad, título, diagnóstico, distrito, lat, lon, costo S/,
@@ -123,20 +123,20 @@ const INCIDENTES = [
     maq: ["herramientas", "mezcladora"], mat: ["ladrillo", "cemento", "acero"]
   },
   
-  // CHICLAYO - 2 incidentes realistas
+  // CHICLAYO - 2 incidentes realistas (coordenadas cerca de infraestructura critica real)
   {
-    tipo: "VIA", sev: 4, distrito: "Chiclayo", lat: -6.7705, lon: -79.8398,
-    titulo: "Aniego y socavón en vía arterial de Chiclayo",
-    diag: "Aniego por desborde de drenaje adyacente. Socavón de 3m x 2m en calzada. Tránsito completamente restringido.",
+    tipo: "VIA", sev: 4, distrito: "Chiclayo", lat: -6.7620, lon: -79.8620,
+    titulo: "Aniego y socavon en vía arterial cercana al Hospital Regional",
+    diag: "Aniego por desborde de drenaje adyacente. Socavon de 3m x 2m en calzada. Transito completamente restringido.",
     costo: 160000, poblacion: 32000, cuadrillas: 3, estado: "EN_EVALUACION", reportes: 5,
-    maq: ["retroexcavadora", "minicargador", "compactadora", "volquete"], mat: ["afirmado granular", "hormigón", "gaviones", "geotextil"]
+    maq: ["retroexcavadora", "minicargador", "compactadora", "volquete"], mat: ["afirmado granular", "hormigon", "gaviones", "geotextil"]
   },
   {
-    tipo: "DRENAJE", sev: 4, distrito: "Chiclayo", lat: -6.7715, lon: -79.8375,
+    tipo: "DRENAJE", sev: 4, distrito: "Chiclayo", lat: -6.7658, lon: -79.8402,
     titulo: "Colapso de colector pluvial principal en Chiclayo",
-    diag: "Colapso de 45 m de tubería de drenaje bajo la Av. Salaverry. Riesgo de desborde e inundaciones en zonas residenciales.",
+    diag: "Colapso de 45 m de tuberia de drenaje bajo la Av. Salaverry. Riesgo de desborde e inundaciones en zonas residenciales.",
     costo: 145000, poblacion: 28000, cuadrillas: 3, estado: "REPORTADO", reportes: 4,
-    maq: ["excavadora", "volquete", "minicargador", "bomba de achique"], mat: ["tuberías de concreto", "hormigón", "geotextil", "enrocado"]
+    maq: ["excavadora", "volquete", "minicargador", "bomba de achique"], mat: ["tuberias de concreto", "hormigon", "geotextil", "enrocado"]
   }
 ];
 

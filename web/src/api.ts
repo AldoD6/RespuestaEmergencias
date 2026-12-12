@@ -116,6 +116,7 @@ async function solicitar<T>(ruta: string, opciones: OpcionesSolicitud = {}): Pro
     res = await fetch(`/api${ruta}`, {
       method: metodo,
       signal,
+      cache: 'no-store', // Deshabilitar caché HTTP del navegador
       headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
       body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
     });

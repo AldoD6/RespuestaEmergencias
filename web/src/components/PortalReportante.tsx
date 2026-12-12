@@ -637,7 +637,7 @@ export function PortalReportante() {
                 {repetido
                   ? 'Este reporte ya estaba registrado; no se duplicó.'
                   : fusionado
-                    ? `Tu reporte se unió a un incidente reportado a menos de 50 m. Ahora suma ${incidente.numeroReportes} reportes.`
+                    ? `Tu reporte se vinculó al expediente existente ${codigoExpediente} (ya había un daño similar a menos de 50 m) y aumentó su prioridad. Ahora suma ${incidente.numeroReportes} reportes fusionados.`
                     : 'Tu reporte fue registrado y será evaluado por el equipo técnico municipal.'}
               </p>
               <p>

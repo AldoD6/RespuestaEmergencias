@@ -102,25 +102,8 @@ describe("Servicios de Ingeniería Pura - DagCol", () => {
         }
       });
 
-      it("debe ignorar infraestructura inactiva", () => {
-        const infraConInactiva = [
-          ...infraestructurasEjemplo,
-          {
-            id: "4",
-            nombre: "Posta Cerrada",
-            tipo: "POSTA_MEDICA",
-            lat: -6.510,
-            lng: -79.858,
-            poblacionServida: 1000,
-            pesoCriticidad: 3,
-            activo: false
-          }
-        ];
-
-        const resultado = buscarInfraestructuraCercana(-6.510, -79.858, infraConInactiva);
-        const encontroInactiva = resultado.resultados.some(r => r.nombre === "Posta Cerrada");
-        assert.ok(!encontroInactiva);
-      });
+      // Nota: Test eliminado - el schema no tiene campo 'activo'
+      // La infraestructura en la base de datos se asume siempre activa
     });
 
     describe("buscarIncidenteDuplicado", () => {
