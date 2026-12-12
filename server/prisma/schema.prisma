@@ -87,6 +87,7 @@ model ReporteCiudadano {
   gpsLon               Float
   reporterId           String?
   clientId             String?  @unique
+  dniReportante        String?
   estadoSincronizacion String   @default("PENDIENTE")
   metadata_triaje      Json     @default("{}")
   createdAt            DateTime @default(now())
@@ -94,5 +95,7 @@ model ReporteCiudadano {
   incidente IncidenteDano @relation(fields: [incidenteId], references: [id], onDelete: Cascade)
 
   @@index([incidenteId])
+  @@index([dniReportante])
+  @@index([createdAt])
   @@map("reportes_ciudadanos")
 }

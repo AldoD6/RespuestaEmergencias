@@ -4,7 +4,7 @@
 
 // ───────── Catálogos ─────────
 
-export const DISTRITOS = ['Lambayeque', 'Mochumí', 'Túcume', 'Íllimo', 'Pacora', 'Jayanca'] as const;
+export const DISTRITOS = ['Chiclayo', 'Lambayeque', 'Mochumí', 'Túcume', 'Íllimo', 'Pacora', 'Jayanca'] as const;
 export type Distrito = (typeof DISTRITOS)[number];
 export type FiltroDistrito = Distrito | 'Todos';
 
@@ -214,6 +214,8 @@ export interface NuevoReporte {
   fotoUrl?: string;
   descripcion: string;
   distrito: string;
+  /** DNI del reportante (8 dígitos, cadena numérica). Protegido server-side. */
+  dniReportante: string;
   /** Presente solo si el análisis se hizo con conexión; si falta, lo hace el servidor. */
   triajeDiagnostico?: AnalisisTriaje;
 }

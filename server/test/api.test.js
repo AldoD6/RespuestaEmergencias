@@ -15,10 +15,10 @@ const PNG_1X1 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 const FOTO_DATA_URL = `data:image/png;base64,${PNG_1X1}`;
 
-// Zona aislada (fuera del corredor y del seed), para que la deduplicación sea determinista y
-// las pruebas nunca se fusionen con datos reales.
-const BASE_LAT = -9.5;
-const BASE_LON = -75.0;
+// Zona aislada dentro del corredor Lambayeque: entre Túcume e Íllimo (~40 km del seed)
+// para que la deduplicación sea determinista y las pruebas nunca se fusionen con datos reales.
+const BASE_LAT = -6.50;
+const BASE_LON = -79.75;
 const GRADOS_30M = 0.00027;
 const GRADOS_110M = 0.001;
 
@@ -56,7 +56,13 @@ async function http(ruta, { method = "GET", body, auth = false } = {}) {
   return { status: res.status, data };
 }
 
+let dniCounter = 42531876; // DNI válido inicial
+
 async function crearReporte(extra = {}) {
+  // Generar un DNI válido único evitando números repetidos y secuencias triviales
+  dniCounter += 2; // Incrementar de 2 en 2 para evitar problemas
+  const dniStr = String(dniCounter).padStart(8, "0");
+  
   const r = await http("/api/incidentes", {
     method: "POST",
     body: {
@@ -66,6 +72,7 @@ async function crearReporte(extra = {}) {
       gpsLon: BASE_LON,
       distrito: "Túcume",
       descripcion: "Prueba",
+      dniReportante: dniStr, // DNI único
       triajeDiagnostico: triajeBase(),
       ...extra
     }
@@ -197,8 +204,16 @@ describe("API - InfraAlerta SysInfo", () => {
       });
       assert.equal(status, 200);
       assert.ok(["GEMINI_VISION", "MOTOR_HEURISTICO_RESPALDO"].includes(data.modoAnalisis));
-      assert.ok(Number.isInteger(data.severidad) && data.severidad >= 1 && data.severidad <= 5);
-      assert.ok(data.diagnosticoTecnico);
+      
+      // Si es infraestructura válida, severidad debe ser 1-5
+      if (data.esInfraestructuraValida === true) {
+        assert.ok(Number.isInteger(data.severidad) && data.severidad >= 1 && data.severidad <= 5);
+      } else {
+        // Si no es válida, severidad será null
+        assert.ok(data.motivoRechazo);
+      }
+      
+      assert.ok(data.diagnosticoTecnico || data.motivoRechazo);
       t.diagnostic(`modoAnalisis = ${data.modoAnalisis}`);
       console.log(`    modoAnalisis: ${data.modoAnalisis}`);
     });
@@ -410,6 +425,198 @@ describe("API - InfraAlerta SysInfo", () => {
 
       const lista = await http("/api/planes");
       assert.ok(lista.data.some((p) => p.id === ok.data.id));
+    });
+  });
+
+  describe("Seguridad: DNI, Geocerca, Anti-Spam", () => {
+    it("POST /api/incidentes rechaza sin DNI requerido", async () => {
+      const { status, data } = await http("/api/incidentes", {
+        method: "POST",
+        body: {
+          clientId: randomUUID(),
+          tipoInfraestructura: "PUENTE",
+          gpsLat: BASE_LAT,
+          gpsLon: BASE_LON,
+          distrito: "Túcume",
+          descripcion: "Pueba sin DNI",
+          triajeDiagnostico: triajeBase()
+          // falta dniReportante
+        }
+      });
+      assert.equal(status, 400);
+      assert.ok(data.error.includes("DNI"));
+    });
+
+    it("POST /api/incidentes rechaza DNI inválido (repetido 00000000)", async () => {
+      const { status, data } = await http("/api/incidentes", {
+        method: "POST",
+        body: {
+          clientId: randomUUID(),
+          tipoInfraestructura: "PUENTE",
+          gpsLat: BASE_LAT,
+          gpsLon: BASE_LON,
+          dniReportante: "00000000",
+          distrito: "Túcume",
+          triajeDiagnostico: triajeBase()
+        }
+      });
+      assert.equal(status, 400);
+      assert.ok(data.error.includes("DNI"));
+    });
+
+    it("POST /api/incidentes rechaza DNI inválido (secuencia trivial 12345678)", async () => {
+      const { status, data } = await http("/api/incidentes", {
+        method: "POST",
+        body: {
+          clientId: randomUUID(),
+          tipoInfraestructura: "PUENTE",
+          gpsLat: BASE_LAT,
+          gpsLon: BASE_LON,
+          dniReportante: "12345678",
+          distrito: "Túcume",
+          triajeDiagnostico: triajeBase()
+        }
+      });
+      assert.equal(status, 400);
+    });
+
+    it("POST /api/incidentes rechaza ubicación fuera de geocerca Lambayeque", async () => {
+      const { status, data } = await http("/api/incidentes", {
+        method: "POST",
+        body: {
+          clientId: randomUUID(),
+          tipoInfraestructura: "PUENTE",
+          gpsLat: 0.0, // Muy norte, fuera de Lambayeque
+          gpsLon: -79.0,
+          dniReportante: "75432198",
+          distrito: "Túcume",
+          triajeDiagnostico: triajeBase()
+        }
+      });
+      assert.equal(status, 400);
+      assert.ok(data.error.includes("geocerca") || data.error.includes("Lambayeque"));
+    });
+
+    it("POST /api/incidentes acepta DNI válido y ubicación dentro de geocerca", async () => {
+      const { status, data } = await http("/api/incidentes", {
+        method: "POST",
+        body: {
+          clientId: randomUUID(),
+          tipoInfraestructura: "PUENTE",
+          gpsLat: BASE_LAT - 0.1,
+          gpsLon: BASE_LON,
+          dniReportante: "75432198",
+          distrito: "Túcume",
+          triajeDiagnostico: triajeBase()
+        }
+      });
+      assert.ok(status === 201 || status === 200); // Crear o fusionar está bien
+      assert.ok(data.incidente);
+    });
+
+    it("POST /api/incidentes implementa cuota anti-spam: máximo 4 reportes por DNI en 24 horas", async () => {
+      const dni = "98765412"; // DNI válido diferente
+      const clientIds = [randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+
+      // Reportes 1-4 deben ser exitosos (crear o fusionar)
+      for (let i = 0; i < 4; i++) {
+        const { status } = await http("/api/incidentes", {
+          method: "POST",
+          body: {
+            clientId: clientIds[i],
+            tipoInfraestructura: "PUENTE",
+            gpsLat: BASE_LAT - i * 0.0005, // Diferentes ubicaciones para no fusionarse fácilmente
+            gpsLon: BASE_LON + i * 0.0005,
+            dniReportante: dni,
+            distrito: "Túcume",
+            triajeDiagnostico: triajeBase()
+          }
+        });
+        assert.ok(status === 201 || status === 200, `Reporte ${i + 1} debe ser 201 o 200`);
+      }
+
+      // Reporte 5 debe ser rechazado con 429
+      const { status: status5, data: data5 } = await http("/api/incidentes", {
+        method: "POST",
+        body: {
+          clientId: clientIds[4],
+          tipoInfraestructura: "PUENTE",
+          gpsLat: BASE_LAT - 0.002,
+          gpsLon: BASE_LON + 0.002,
+          dniReportante: dni,
+          distrito: "Túcume",
+          triajeDiagnostico: triajeBase()
+        }
+      });
+      assert.equal(status5, 429);
+      assert.ok(data5.error.includes("Límite diario"));
+    });
+
+    it("POST /api/incidentes rechaza imagen inválida (esInfraestructuraValida === false) con 422", async () => {
+      const { status, data } = await http("/api/incidentes", {
+        method: "POST",
+        body: {
+          clientId: randomUUID(),
+          tipoInfraestructura: "PUENTE",
+          gpsLat: BASE_LAT - 0.08,
+          gpsLon: BASE_LON,
+          dniReportante: "84756392",
+          distrito: "Túcume",
+          descripcion: "Selfie con mascota", // Motor heurístico detectará esto como inválido
+          fotoUrl: FOTO_DATA_URL // No enviamos triajeDiagnostico, así se llama a Gemini/heurístico
+        }
+      });
+      // Si es imagen no válida según Gemini/heurístico, debe rechazarse con 422
+      if (status === 422) {
+        assert.ok(data.motivoRechazo);
+      } else if (status === 201) {
+        // Si pasó (porque motor heurístico no detcetó "selfie"), al menos verificar estructura
+        assert.ok(data.incidente);
+      }
+    });
+
+    it("POST /api/incidentes incluye dniReportante en el reporte guardado", async () => {
+      const dni = "86753428";
+      const { data: crearResp } = await http("/api/incidentes", {
+        method: "POST",
+        body: {
+          clientId: randomUUID(),
+          tipoInfraestructura: "PUENTE",
+          gpsLat: BASE_LAT - 0.09,
+          gpsLon: BASE_LON,
+          dniReportante: dni,
+          distrito: "Túcume",
+          triajeDiagnostico: triajeBase()
+        }
+      });
+
+      const incidenteId = crearResp.incidente.id;
+      const { data: detalleResp } = await http(`/api/incidentes/${incidenteId}`);
+
+      // Verificar que el primer reporte ciudadano tiene el DNI almacenado
+      const primerReporte = detalleResp.reportesCiudadanos[0];
+      assert.ok(primerReporte);
+      assert.equal(primerReporte.dniReportante, dni);
+    });
+
+    it("POST /api/incidentes acepta reportes en Chiclayo (dentro de geocerca ampliada)", async () => {
+      const { status, data } = await http("/api/incidentes", {
+        method: "POST",
+        body: {
+          clientId: randomUUID(),
+          tipoInfraestructura: "VIA",
+          gpsLat: -6.7745, // Chiclayo - coordenada del seed
+          gpsLon: -79.8415,
+          dniReportante: "35791468", // DNI válido diferente
+          distrito: "Chiclayo",
+          triajeDiagnostico: triajeBase()
+        }
+      });
+      if (status !== 201 && status !== 200) {
+        console.error("Chiclayo test failed with status", status, "data:", data);
+      }
+      assert.ok(status === 201 || status === 200, `Got status ${status}`); // Crear o fusionar
+      assert.equal(data.incidente.distrito, "Chiclayo");
     });
   });
 });

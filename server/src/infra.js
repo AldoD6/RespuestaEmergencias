@@ -61,3 +61,23 @@ export function prefijoDistrito(distrito) {
 export function formatearExpediente(distrito, numero) {
   return `EXP-${prefijoDistrito(distrito)}-${String(numero).padStart(3, "0")}`;
 }
+
+/**
+ * Formatea una fecha al huso horario de Perú (America/Lima) con locale es-PE
+ * @param {Date} fecha
+ * @returns {string} Ej: "11 de diciembre de 2026, 14:32"
+ */
+export function formatearFechaPeru(fecha) {
+  if (!fecha) return "";
+  const opciones = {
+    timeZone: "America/Lima",
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit"
+  };
+  const formateador = new Intl.DateTimeFormat("es-PE", opciones);
+  return formateador.format(fecha);
+}

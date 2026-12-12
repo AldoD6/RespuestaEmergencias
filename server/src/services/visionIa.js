@@ -58,7 +58,7 @@ async function consultarGeminiVision({
 }) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${MODELOS_GEMINI[0]}:generateContent?key=${apiKey}`;
 
-  const prompt = `Eres un ingeniero civil peruano especializado en infraestructura post-desastres naturales.
+const prompt = `Eres un ingeniero civil peruano especializado en infraestructura post-desastres naturales.
 
 TAREA: Analiza esta imagen de infraestructura en ${distrito}, Lambayeque y devuelve un diagnóstico técnico en JSON ESTRICTO.
 
@@ -66,29 +66,36 @@ CONTEXTO ADICIONAL (si existe):
 ${descripcionOpcional || "No proporcionado"}
 
 INSTRUCCIONES:
-1. Identifica el tipo de infraestructura (vía, puente, drenaje, red eléctrica, establecimiento público, agua potable)
-2. Evalúa severidad (1-5): 1=negligible, 5=colapso inminente
-3. Describe diagnóstico en 2-3 líneas técnicas claras
-4. Estima riesgo de colapso
-5. Sugiere maquinaria y materiales específicos
-6. Calcula costo estimado en soles peruanos
-7. Estima cuadrillas requeridas (1-3)
-8. Estima población afectada
-9. Asigna nivel de confianza (0-100)
+1. Primero, determina si la imagen es infraestructura válida:
+   - SÍ: calles, pistas, puentes, agua, drenaje, postes, colegios, viviendas/infraestructura pública afectada, contexto de lluvia/inundación
+   - NO: selfie, meme, mascota, pantalla, foto ajena, contenido irrelevante
+2. Si NO es válida, establece esInfraestructuraValida=false y proporciona un motivoRechazo claro
+3. Si es válida, procede con:
+   - Identifica el tipo de infraestructura (vía, puente, drenaje, red eléctrica, establecimiento público, agua potable)
+   - Evalúa severidad (1-5): 1=negligible, 5=colapso inminente
+   - Describe diagnóstico en 2-3 líneas técnicas claras
+   - Estima riesgo de colapso
+   - Sugiere maquinaria y materiales específicos
+   - Calcula costo estimado en soles peruanos
+   - Estima cuadrillas requeridas (1-3)
+   - Estima población afectada
+   - Asigna nivel de confianza (0-100)
 
 DEVUELVE SOLO JSON VÁLIDO, sin markdown, sin explicaciones:
 {
-  "tipoInfraestructura": "VIA|PUENTE|DRENAJE|RED_ELECTRICA|ESTABLECIMIENTO_PUBLICO|AGUA_POTABLE",
-  "severidad": número_entero_1_a_5,
-  "tituloSugerido": "título conciso",
-  "diagnosticoTecnico": "descripción 2-3 líneas",
-  "riesgoColapso": "BAJO|MODERADO|ALTO|INMINENTE",
-  "maquinariaSugerida": ["item1", "item2"],
-  "materialesSugeridos": ["item1", "item2"],
-  "costoEstimadoSoles": número,
-  "cuadrillasRequeridas": número_1_a_3,
-  "poblacionAfectadaEstimada": número,
-  "confianza": número_0_a_100,
+  "esInfraestructuraValida": true|false,
+  "motivoRechazo": null|"descripción del motivo si es inválida",
+  "tipoInfraestructura": "VIA|PUENTE|DRENAJE|RED_ELECTRICA|ESTABLECIMIENTO_PUBLICO|AGUA_POTABLE|null",
+  "severidad": número_entero_1_a_5|null,
+  "tituloSugerido": "título conciso"|null,
+  "diagnosticoTecnico": "descripción 2-3 líneas"|null,
+  "riesgoColapso": "BAJO|MODERADO|ALTO|INMINENTE"|null,
+  "maquinariaSugerida": ["item1", "item2"]|null,
+  "materialesSugeridos": ["item1", "item2"]|null,
+  "costoEstimadoSoles": número|null,
+  "cuadrillasRequeridas": número_1_a_3|null,
+  "poblacionAfectadaEstimada": número|null,
+  "confianza": número_0_a_100|null,
   "modoAnalisis": "GEMINI_VISION"
 }`;
 
@@ -154,6 +161,31 @@ DEVUELVE SOLO JSON VÁLIDO, sin markdown, sin explicaciones:
  */
 function motorHeuristicoRespaldo({ descripcionOpcional, distrito }) {
   const descripcion = (descripcionOpcional || "").toLowerCase();
+  
+  // Heurística para detectar si es infraestructura válida
+  const textoNoValido = ["selfie", "meme", "mascota", "gato", "perro", "pantalla", "mano", "cara", "persona"];
+  const esNoValido = textoNoValido.some(t => descripcion.includes(t));
+
+  if (esNoValido) {
+    return {
+      esInfraestructuraValida: false,
+      motivoRechazo: "La imagen no corresponde a infraestructura dañada. Se detectó contenido no relevante.",
+      tipoInfraestructura: null,
+      severidad: null,
+      tituloSugerido: null,
+      diagnosticoTecnico: null,
+      riesgoColapso: null,
+      maquinariaSugerida: null,
+      materialesSugeridos: null,
+      costoEstimadoSoles: null,
+      cuadrillasRequeridas: null,
+      poblacionAfectadaEstimada: null,
+      confianza: null,
+      modoAnalisis: "MOTOR_HEURISTICO_RESPALDO"
+    };
+  }
+
+  // Es infraestructura válida: continuar con análisis
   
   // Heurística para detectar tipo
   let tipoInfraestructura = "ESTABLECIMIENTO_PUBLICO";
@@ -228,6 +260,8 @@ function motorHeuristicoRespaldo({ descripcionOpcional, distrito }) {
   const cuadrillasRequeridas = Math.min(3, Math.ceil(severidad / 2));
 
   return {
+    esInfraestructuraValida: true,
+    motivoRechazo: null,
     tipoInfraestructura,
     severidad,
     tituloSugerido: `${tipoInfraestructura.replace(/_/g, " ")} dañada en ${distrito}`,
@@ -248,6 +282,8 @@ function motorHeuristicoRespaldo({ descripcionOpcional, distrito }) {
  */
 function validarEstructuraAnalisis(analisis) {
   const camposRequeridos = [
+    "esInfraestructuraValida",
+    "motivoRechazo",
     "tipoInfraestructura",
     "severidad",
     "tituloSugerido",
@@ -265,6 +301,19 @@ function validarEstructuraAnalisis(analisis) {
     if (!(campo in analisis)) {
       throw new Error(`Campo requerido faltante: ${campo}`);
     }
+  }
+
+  // Si la imagen no es válida, basta con tener esInfraestructuraValida=false y motivoRechazo
+  if (analisis.esInfraestructuraValida === false) {
+    if (!analisis.motivoRechazo || typeof analisis.motivoRechazo !== "string") {
+      throw new Error("motivoRechazo requerido cuando esInfraestructuraValida=false");
+    }
+    return; // El resto pueden ser null
+  }
+
+  // Si es válida, validar el resto
+  if (analisis.esInfraestructuraValida !== true) {
+    throw new Error("esInfraestructuraValida debe ser true o false");
   }
 
   // Validar enumeraciones

@@ -22,6 +22,12 @@ import {
   analizarImagenInfraestructura
 } from "../src/services/visionIa.js";
 
+import {
+  validarDniPeruano,
+  validarGeocercaLambayeque,
+  enmascararDni
+} from "../src/services/seguridad.js";
+
 describe("Servicios de Ingeniería Pura - InfraAlerta SysInfo", () => {
   describe("1. Servicio Geoespacial", () => {
     describe("calcularDistanciaMetros", () => {
@@ -364,6 +370,110 @@ describe("Servicios de Ingeniería Pura - InfraAlerta SysInfo", () => {
 
       assert.strictEqual(analisis.severidad, 5);
       assert.strictEqual(analisis.riesgoColapso, "INMINENTE");
+    });
+  });
+
+  describe("5. Servicio de Seguridad (DNI, Geocerca, Enmascaramiento)", () => {
+    describe("validarDniPeruano", () => {
+      it("debe aceptar DNI válido de 8 dígitos", () => {
+        assert.ok(validarDniPeruano("75432198"));
+        assert.ok(validarDniPeruano("99887755"));
+        assert.ok(validarDniPeruano("42531876"));
+      });
+
+      it("debe rechazar DNI con menos de 8 dígitos", () => {
+        assert.ok(!validarDniPeruano("1234567"));
+        assert.ok(!validarDniPeruano("123"));
+      });
+
+      it("debe rechazar DNI con más de 8 dígitos", () => {
+        assert.ok(!validarDniPeruano("123456789"));
+      });
+
+      it("debe rechazar DNI con caracteres no numéricos", () => {
+        assert.ok(!validarDniPeruano("1234567A"));
+        assert.ok(!validarDniPeruano("123456-78"));
+      });
+
+      it("debe rechazar DNI con todos los dígitos repetidos", () => {
+        assert.ok(!validarDniPeruano("00000000"));
+        assert.ok(!validarDniPeruano("11111111"));
+        assert.ok(!validarDniPeruano("99999999"));
+      });
+
+      it("debe rechazar DNI con secuencias triviales ascendentes", () => {
+        assert.ok(!validarDniPeruano("01234567"));
+        assert.ok(!validarDniPeruano("12345678"));
+        assert.ok(!validarDniPeruano("23456789"));
+      });
+
+      it("debe rechazar DNI con secuencias triviales descendentes", () => {
+        assert.ok(!validarDniPeruano("76543210"));
+        assert.ok(!validarDniPeruano("87654321"));
+        assert.ok(!validarDniPeruano("98765432"));
+      });
+    });
+
+    describe("validarGeocercaLambayeque", () => {
+      it("debe aceptar coordenadas dentro de Lambayeque", () => {
+        // Centro aproximado de Lambayeque
+        assert.ok(validarGeocercaLambayeque(-6.7, -79.9));
+        // Túcume
+        assert.ok(validarGeocercaLambayeque(-6.512, -79.857));
+        // Jayanca
+        assert.ok(validarGeocercaLambayeque(-6.395, -79.82));
+      });
+
+      it("debe aceptar coordenadas de Chiclayo", () => {
+        // Chiclayo está dentro de la geocerca ampliada
+        assert.ok(validarGeocercaLambayeque(-6.77, -79.84));
+      });
+
+      it("debe rechazar coordenadas fuera del rango norte", () => {
+        assert.ok(!validarGeocercaLambayeque(-5.0, -79.9)); // Demasiado norte
+      });
+
+      it("debe rechazar coordenadas fuera del rango sur", () => {
+        assert.ok(!validarGeocercaLambayeque(-8.0, -79.9)); // Demasiado sur
+      });
+
+      it("debe rechazar coordenadas fuera del rango este", () => {
+        assert.ok(!validarGeocercaLambayeque(-6.7, -78.5)); // Demasiado este
+      });
+
+      it("debe rechazar coordenadas fuera del rango oeste", () => {
+        assert.ok(!validarGeocercaLambayeque(-6.7, -81.5)); // Demasiado oeste
+      });
+
+      it("debe rechazar valores no numéricos", () => {
+        assert.ok(!validarGeocercaLambayeque("6.7", -79.9));
+        assert.ok(!validarGeocercaLambayeque(-6.7, "79.9"));
+        assert.ok(!validarGeocercaLambayeque(null, -79.9));
+      });
+    });
+
+    describe("enmascararDni", () => {
+      it("debe enmascarar DNI mostrando solo últimos 3 dígitos", () => {
+        const enmascarado = enmascararDni("12345678");
+        assert.strictEqual(enmascarado, "*****678");
+        assert.strictEqual(enmascarado.length, 8);
+      });
+
+      it("debe enmascarar cualquier DNI válido", () => {
+        const enmascarado1 = enmascararDni("75432198");
+        assert.strictEqual(enmascarado1, "*****198");
+
+        const enmascarado2 = enmascararDni("99887766");
+        assert.strictEqual(enmascarado2, "*****766");
+      });
+
+      it("debe devolver máscara completa para DNI inválido", () => {
+        const enmascarado = enmascararDni(null);
+        assert.strictEqual(enmascarado, "********");
+
+        const enmascarado2 = enmascararDni("");
+        assert.strictEqual(enmascarado2, "********");
+      });
     });
   });
 });

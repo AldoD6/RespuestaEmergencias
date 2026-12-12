@@ -39,7 +39,14 @@ const INFRAESTRUCTURA = [
   ["Hospital Rural de Jayanca", "hospital", -6.3955, -79.82, 16000, "Jayanca"],
   ["I.E. Jayanca", "colegio", -6.3935, -79.8225, 1300, "Jayanca"],
   ["Captación de Agua Potable Jayanca", "agua_potable", -6.397, -79.818, 14000, "Jayanca"],
-  ["Puente Jayanca sobre Quebrada", "puente", -6.39, -79.815, 5400, "Jayanca"]
+  ["Puente Jayanca sobre Quebrada", "puente", -6.39, -79.815, 5400, "Jayanca"],
+
+  // CHICLAYO - 5 puntos de infraestructura crítica
+  ["Hospital Regional de Lambayeque (Chiclayo)", "hospital", -6.7745, -79.8415, 85000, "Chiclayo"],
+  ["Hospital Las Mercedes", "hospital", -6.7698, -79.8382, 42000, "Chiclayo"],
+  ["Parque Principal / Municipalidad Provincial de Chiclayo", "colegio", -6.7724, -79.8388, 35000, "Chiclayo"],
+  ["Av. Salaverry / Drenaje Pluvial", "drenaje", -6.7658, -79.8402, 28000, "Chiclayo"],
+  ["Estación de Bombeo Chiclayo", "agua_potable", -6.7805, -79.8295, 72000, "Chiclayo"]
 ];
 
 // Cada incidente: tipo, severidad, título, diagnóstico, distrito, lat, lon, costo S/,
@@ -114,6 +121,22 @@ const INCIDENTES = [
     diag: "Colapso de 18 m de muro perimetral. Riesgo para el alumnado en el ingreso.",
     costo: 52000, poblacion: 1300, cuadrillas: 1, estado: "REPORTADO", reportes: 1,
     maq: ["herramientas", "mezcladora"], mat: ["ladrillo", "cemento", "acero"]
+  },
+  
+  // CHICLAYO - 2 incidentes realistas
+  {
+    tipo: "VIA", sev: 4, distrito: "Chiclayo", lat: -6.7705, lon: -79.8398,
+    titulo: "Aniego y socavón en vía arterial de Chiclayo",
+    diag: "Aniego por desborde de drenaje adyacente. Socavón de 3m x 2m en calzada. Tránsito completamente restringido.",
+    costo: 160000, poblacion: 32000, cuadrillas: 3, estado: "EN_EVALUACION", reportes: 5,
+    maq: ["retroexcavadora", "minicargador", "compactadora", "volquete"], mat: ["afirmado granular", "hormigón", "gaviones", "geotextil"]
+  },
+  {
+    tipo: "DRENAJE", sev: 4, distrito: "Chiclayo", lat: -6.7715, lon: -79.8375,
+    titulo: "Colapso de colector pluvial principal en Chiclayo",
+    diag: "Colapso de 45 m de tubería de drenaje bajo la Av. Salaverry. Riesgo de desborde e inundaciones en zonas residenciales.",
+    costo: 145000, poblacion: 28000, cuadrillas: 3, estado: "REPORTADO", reportes: 4,
+    maq: ["excavadora", "volquete", "minicargador", "bomba de achique"], mat: ["tuberías de concreto", "hormigón", "geotextil", "enrocado"]
   }
 ];
 

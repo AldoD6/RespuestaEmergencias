@@ -16,6 +16,7 @@ import {
 import { calcularIndiceCriticidad } from "./services/criticidad.js";
 import { optimizarPlanRecuperacion } from "./services/optimizador.js";
 import { analizarImagenInfraestructura } from "./services/visionIa.js";
+import { validarDniPeruano, validarGeocercaLambayeque } from "./services/seguridad.js";
 import {
   infraestructuraParaServicio,
   incidenteParaServicio,
@@ -77,6 +78,7 @@ const reporteSchema = z.object({
   fotoUrl: fotoUrlSchema.optional(),
   descripcion: z.string().max(1000).optional().default(""),
   distrito: z.string().min(1).max(60).optional().default("Lambayeque"),
+  dniReportante: z.string().optional(),
   triajeDiagnostico: z
     .object({
       severidad: z.number().min(1).max(5),
@@ -371,6 +373,37 @@ export function createApp() {
       }
       const datos = parsed.data;
 
+      // === VALIDACIÓN 1: DNI Peruano (requerido para nuevos reportes) ===
+      if (!datos.dniReportante || !validarDniPeruano(datos.dniReportante)) {
+        return res.status(400).json({
+          error: "DNI de reportante inválido o faltante",
+          detalles: "Ingrese un DNI válido de 8 dígitos. Se rechazan números repetidos y secuencias triviales."
+        });
+      }
+
+      // === VALIDACIÓN 2: Geocerca de Lambayeque ===
+      if (!validarGeocercaLambayeque(datos.gpsLat, datos.gpsLon)) {
+        return res.status(400).json({
+          error: "Ubicación fuera del corredor Lambayeque",
+          detalles: "El reporte debe estar dentro de los límites geográficos de Lambayeque (-7.25 a -5.45 lat, -80.75 a -79.10 lon)"
+        });
+      }
+
+      // === VALIDACIÓN 3: Cuota anti-spam (máximo 4 reportes por DNI en 24 horas) ===
+      const hace24horas = new Date(Date.now() - 24 * 3600 * 1000);
+      const reportesRecientes = await prisma.reporteCiudadano.count({
+        where: {
+          dniReportante: datos.dniReportante,
+          createdAt: { gte: hace24horas }
+        }
+      });
+
+      if (reportesRecientes >= 4) {
+        return res.status(429).json({
+          error: "Límite diario alcanzado: máximo 4 reportes cada 24 horas por DNI."
+        });
+      }
+
       // 1. Idempotencia: un reintento con el mismo clientId devuelve el incidente ya creado.
       const respuestaRepetida = async () => {
         const previo = await prisma.reporteCiudadano.findUnique({
@@ -401,6 +434,15 @@ export function createApp() {
           distrito: datos.distrito
         });
       }
+
+      // === VALIDACIÓN 4: Rechazo si Gemini determina esInfraestructuraValida === false ===
+      if (triaje.esInfraestructuraValida === false) {
+        return res.status(422).json({
+          error: "Imagen rechazada",
+          motivoRechazo: triaje.motivoRechazo || "La imagen no corresponde a infraestructura dañada."
+        });
+      }
+
       triaje = normalizarTriaje(triaje);
 
       const metadataTriaje = {
@@ -459,6 +501,7 @@ export function createApp() {
                 gpsLat: datos.gpsLat,
                 gpsLon: datos.gpsLon,
                 clientId: datos.clientId,
+                dniReportante: datos.dniReportante,
                 reporterId: req.user?.sub,
                 estadoSincronizacion: "SINCRONIZADO",
                 metadata_triaje: metadataTriaje
@@ -521,6 +564,7 @@ export function createApp() {
                 gpsLat: datos.gpsLat,
                 gpsLon: datos.gpsLon,
                 clientId: datos.clientId,
+                dniReportante: datos.dniReportante,
                 reporterId: req.user?.sub,
                 estadoSincronizacion: "SINCRONIZADO",
                 metadata_triaje: metadataTriaje

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ComponentType } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server';
 import { divIcon, latLngBounds, type DivIcon } from 'leaflet';
 import { Circle, MapContainer, Marker, TileLayer, Tooltip, ZoomControl, useMap, useMapEvents } from 'react-leaflet';
-import { AlertTriangle, Building2, type LucideProps } from 'lucide-react';
+import { AlertTriangle, Building2, ExternalLink, type LucideProps } from 'lucide-react';
 import {
   DISTRITOS,
   type FiltroDistrito,
@@ -19,7 +19,7 @@ import {
   nivelCriticidad,
 } from '../lib/formato';
 import { GROSOR_TRAZO, ICONO_TIPO_INFRA } from '../lib/iconos';
-import { MAPA_BASE } from '../lib/mapaBase';
+import { MAPAS_DISPONIBLES, MAPA_BASE_DEFECTO } from '../lib/mapaBase';
 
 const CENTRO: [number, number] = [-6.56, -79.87];
 const ZOOM_INICIAL = 11;
@@ -198,6 +198,12 @@ interface Props {
 
 export function MapaOperaciones(p: Props) {
   const [capas, setCapas] = useState({ incidentes: true, infraestructura: true });
+  const [mapaActivo, setMapaActivo] = useState(MAPA_BASE_DEFECTO.id);
+
+  const mapaSeleccionado = useMemo(
+    () => MAPAS_DISPONIBLES.find((m) => m.id === mapaActivo) ?? MAPA_BASE_DEFECTO,
+    [mapaActivo],
+  );
 
   const seleccion = useMemo(
     () => p.incidentes.find((i) => i.id === p.seleccionId) ?? null,
@@ -220,7 +226,12 @@ export function MapaOperaciones(p: Props) {
   return (
     <div className="relative h-full w-full">
       <MapContainer center={CENTRO} zoom={ZOOM_INICIAL} zoomControl={false} className="h-full w-full">
-        <TileLayer url={MAPA_BASE.url} attribution={MAPA_BASE.attribution} maxZoom={MAPA_BASE.maxZoom} maxNativeZoom={MAPA_BASE.maxNativeZoom} />
+        <TileLayer
+          url={mapaSeleccionado.url}
+          attribution={mapaSeleccionado.attribution}
+          maxZoom={mapaSeleccionado.maxZoom}
+          maxNativeZoom={mapaSeleccionado.maxNativeZoom}
+        />
         <ZoomControl position="bottomright" />
         <AjustarTamano />
         <AlHacerClic onClic={p.onDeseleccionar} />
@@ -314,6 +325,39 @@ export function MapaOperaciones(p: Props) {
             Icono={Building2}
           />
         </div>
+
+        {/* Selector de capas de mapas */}
+        <div role="group" aria-label="Capas de mapas base" className="flex flex-wrap gap-1.5">
+          {MAPAS_DISPONIBLES.map((mapa) => (
+            <button
+              key={mapa.id}
+              type="button"
+              aria-pressed={mapaActivo === mapa.id}
+              onClick={() => setMapaActivo(mapa.id)}
+              className={`flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-semibold ${
+                mapaActivo === mapa.id
+                  ? 'border-tinta bg-tinta text-white'
+                  : 'border-borde bg-superficie text-tinta-2 hover:bg-lienzo'
+              }`}
+            >
+              {mapa.nombre}
+            </button>
+          ))}
+        </div>
+
+        {/* Botón Google Maps */}
+        {seleccion && (
+          <a
+            href={`https://www.google.com/maps/?q=${seleccion.gpsLat},${seleccion.gpsLon}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex h-8 items-center gap-1.5 rounded-md border border-borde bg-superficie px-2.5 text-xs font-semibold text-tinta-2 hover:bg-lienzo"
+            title="Abrir en Google Maps"
+          >
+            <ExternalLink size={15} strokeWidth={GROSOR_TRAZO} aria-hidden="true" />
+            Google Maps
+          </a>
+        )}
       </div>
 
       {p.aprobadosIds && (
@@ -323,6 +367,28 @@ export function MapaOperaciones(p: Props) {
         >
           <span className="size-2.5 rounded-full bg-aprobado" aria-hidden="true" />
           Simulación: <span className="num">{p.aprobadosIds.size}</span> obras aprobadas
+        </div>
+      )}
+
+      {/* Panel de infraestructura cercana (si hay selección) */}
+      {seleccion && (seleccion.metadata.infraestructura_cercana_500m ?? []).length > 0 && (
+        <div className="absolute bottom-3 right-3 z-[1000] max-w-xs rounded-lg border border-borde bg-superficie p-3">
+          <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-tinta-2">
+            Infraestructura dentro de 500 m
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {(seleccion.metadata.infraestructura_cercana_500m ?? []).map((infra) => (
+              <div
+                key={infra.id}
+                className="flex items-center gap-1.5 rounded-md border border-tinta-2 bg-lienzo px-2 py-1 text-xs"
+              >
+                <span className="font-semibold">{infra.nombre}</span>
+                <span className="text-tinta-2">
+                  {ETIQUETA_TIPO_INFRA[infra.tipo] ?? infra.tipo} · <span className="num">{infra.distanciaMetros} m</span>
+                </span>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 

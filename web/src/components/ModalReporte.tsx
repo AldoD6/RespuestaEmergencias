@@ -59,6 +59,9 @@ export function ModalReporte({ distritoInicial, enLinea, onCerrar, onRegistrado 
   const [procesandoFoto, setProcesandoFoto] = useState(false);
   const [errorFoto, setErrorFoto] = useState<string | null>(null);
 
+  const [dni, setDni] = useState('');
+  const [errorDni, setErrorDni] = useState<string | null>(null);
+
   const [tipo, setTipo] = useState<TipoIncidente | ''>('');
   const [distrito, setDistrito] = useState<string>(distritoInicial === 'Todos' ? 'Lambayeque' : distritoInicial);
   const [descripcion, setDescripcion] = useState('');
@@ -155,7 +158,12 @@ export function ModalReporte({ distritoInicial, enLinea, onCerrar, onRegistrado 
   const lonNum = aNumero(lon);
   const coordenadasValidas = Number.isFinite(latNum) && Number.isFinite(lonNum) && Math.abs(latNum) <= 90 && Math.abs(lonNum) <= 180;
   const hayEvidencia = foto !== null || descripcion.trim().length >= 10;
-  const puedeEnviar = coordenadasValidas && tipo !== '' && hayEvidencia && !enviando && !procesandoFoto && !analizando;
+  
+  // Validar DNI: exactamente 8 dígitos
+  const dniLimpio = dni.replace(/\D/g, '');
+  const dniValido = dniLimpio.length === 8;
+  
+  const puedeEnviar = coordenadasValidas && tipo !== '' && hayEvidencia && dniValido && !enviando && !procesandoFoto && !analizando;
 
   async function enviar(e: FormEvent) {
     e.preventDefault();
@@ -170,6 +178,7 @@ export function ModalReporte({ distritoInicial, enLinea, onCerrar, onRegistrado 
       gpsLon: lonNum,
       descripcion: descripcion.trim(),
       distrito,
+      dniReportante: dniLimpio,
       ...(foto ? { fotoUrl: foto.dataUrl } : {}),
       ...(analisis ? { triajeDiagnostico: analisis } : {}),
     };
@@ -183,7 +192,11 @@ export function ModalReporte({ distritoInicial, enLinea, onCerrar, onRegistrado 
         err instanceof ApiError
           ? err.status === 400
             ? 'El servidor rechazó los datos del reporte. Revise tipo, coordenadas y fotografía.'
-            : err.message
+            : err.status === 429
+              ? 'Límite diario alcanzado: máximo 4 reportes cada 24 horas por DNI.'
+              : err.status === 422
+                ? 'La fotografía no corresponde a infraestructura dañada. Intente con otra imagen.'
+                : err.message
           : 'No se pudo enviar el reporte.',
       );
     } finally {
@@ -357,6 +370,40 @@ export function ModalReporte({ distritoInicial, enLinea, onCerrar, onRegistrado 
               </option>
             ))}
           </select>
+        </div>
+
+        {/* DNI del reportante */}
+        <div>
+          <Etiqueta htmlFor="reporte-dni" obligatorio>
+            DNI del reportante (8 dígitos)
+          </Etiqueta>
+          <input
+            id="reporte-dni"
+            type="text"
+            inputMode="numeric"
+            maxLength={8}
+            placeholder="12345678"
+            value={dni}
+            onChange={(e) => {
+              const valor = e.target.value.replace(/\D/g, '').slice(0, 8);
+              setDni(valor);
+              if (valor.length === 8) setErrorDni(null);
+            }}
+            className={`campo num ${!dniValido && dni.length > 0 ? 'border-critico' : ''}`}
+            aria-invalid={!dniValido && dni.length > 0}
+            required
+          />
+          <p className="mt-1 text-xs text-tinta-2">Máx. 4 reportes cada 24h por DNI. Protegido en vista pública.</p>
+          {!dniValido && dni.length > 0 && (
+            <p role="alert" className="mt-1.5 text-xs font-semibold text-critico">
+              El DNI debe tener exactamente 8 dígitos.
+            </p>
+          )}
+          {errorDni && (
+            <p role="alert" className="mt-1.5 text-xs font-semibold text-critico">
+              {errorDni}
+            </p>
+          )}
         </div>
 
         {/* Ubicación */}

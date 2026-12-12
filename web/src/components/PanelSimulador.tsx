@@ -13,9 +13,9 @@ import {
   ETIQUETA_TIPO_INCIDENTE,
   codigoExpediente,
   formatearEntero,
-  formatearFechaTecnica,
   formatearSoles,
 } from '../lib/formato';
+import { formatearFechaYHora, etiquetaZonaHoraria } from '../lib/fechas';
 import { GROSOR_TRAZO, ICONO_TIPO_INCIDENTE } from '../lib/iconos';
 import {
   CUADRILLAS_MAX,
@@ -406,7 +406,7 @@ export function PanelSimulador(p: Props) {
           <ul className="space-y-1.5">
             {planes.slice(0, 4).map((pl) => (
               <li key={pl.id} className="rounded-md border border-borde bg-superficie px-3 py-2 text-xs">
-                <div className="num font-bold">{formatearFechaTecnica(pl.fechaGeneracion)}</div>
+                <div className="num font-bold">{formatearFechaYHora(pl.fechaGeneracion)} {etiquetaZonaHoraria()}</div>
                 <div className="num mt-0.5 text-tinta-2">
                   {formatearSoles(pl.presupuestoSoles)} · {pl.obrasSeleccionadas.length} obras · {formatearEntero(pl.poblacionBeneficiada)} hab.
                 </div>

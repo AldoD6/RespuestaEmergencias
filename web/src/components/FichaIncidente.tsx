@@ -18,11 +18,12 @@ import {
   formatearCoordenadas,
   formatearDistancia,
   formatearEntero,
-  formatearFechaTecnica,
   formatearSoles,
 } from '../lib/formato';
+import { formatearFechaYHora, etiquetaZonaHoraria } from '../lib/fechas';
 import { GROSOR_TRAZO, ICONO_TIPO_INCIDENTE, ICONO_TIPO_INFRA } from '../lib/iconos';
 import { InsigniaCriticidad, InsigniaEstado } from './Insignias';
+import { VisorFotoModal } from './VisorFotoModal';
 
 function Dato({ etiqueta, children }: { etiqueta: string; children: ReactNode }) {
   return (
@@ -64,8 +65,9 @@ function CuerpoFicha(props: {
   cercanas: InfraestructuraCercana[];
   fotos: ReporteCiudadano[];
   paraImprimir?: boolean;
+  onFotoClick?: (url: string) => void;
 }) {
-  const { i, cercanas, fotos } = props;
+  const { i, cercanas, fotos, onFotoClick } = props;
   const Icono = ICONO_TIPO_INCIDENTE[i.tipoInfraestructura];
   const desglose = i.metadata.desglose_criticidad;
   const { maquinaria = [], materiales = [] } = i.maquinariaMateriales;
@@ -114,10 +116,10 @@ function CuerpoFicha(props: {
           <span className="num text-[13px]">{formatearCoordenadas(i.gpsLat, i.gpsLon, 5)}</span>
         </Dato>
         <Dato etiqueta="Registrado">
-          <span className="num text-[13px]">{formatearFechaTecnica(i.createdAt)}</span>
+          <span className="num text-[13px]">{formatearFechaYHora(i.createdAt)} {etiquetaZonaHoraria()}</span>
         </Dato>
         <Dato etiqueta="Actualizado">
-          <span className="num text-[13px]">{formatearFechaTecnica(i.updatedAt)}</span>
+          <span className="num text-[13px]">{formatearFechaYHora(i.updatedAt)} {etiquetaZonaHoraria()}</span>
         </Dato>
       </dl>
 
@@ -191,12 +193,20 @@ function CuerpoFicha(props: {
           <ul className="flex flex-wrap gap-2">
             {fotos.map((r, n) => (
               <li key={r.id}>
-                <img
-                  src={r.fotoUrl}
-                  alt={`Fotografía del daño, reporte ${n + 1}`}
-                  loading="lazy"
-                  className="size-24 rounded-md border border-borde object-cover"
-                />
+                <button
+                  type="button"
+                  onClick={() => onFotoClick?.(r.fotoUrl)}
+                  className="group relative size-24 overflow-hidden rounded-md border border-borde"
+                  title="Click para ampliar"
+                >
+                  <img
+                    src={r.fotoUrl}
+                    alt={`Fotografía del daño, reporte ${n + 1}`}
+                    loading="lazy"
+                    className="size-full object-cover group-hover:brightness-75 transition-all"
+                  />
+                  <div className="absolute inset-0 flex items-center justify-center bg-black/0 group-hover:bg-black/30 transition-colors" aria-hidden="true" />
+                </button>
               </li>
             ))}
           </ul>
@@ -223,6 +233,7 @@ export function FichaIncidente({ base, esCoordinador, onVolver, onVerEnMapa, onE
   const [guardando, setGuardando] = useState(false);
   const [mensaje, setMensaje] = useState<{ ok: boolean; texto: string } | null>(null);
   const [imprimiendo, setImprimiendo] = useState(false);
+  const [fotoVisorUrl, setFotoVisorUrl] = useState<string | null>(null);
 
   useEffect(() => {
     const controlador = new AbortController();
@@ -302,7 +313,7 @@ export function FichaIncidente({ base, esCoordinador, onVolver, onVerEnMapa, onE
           </div>
         </div>
 
-        <CuerpoFicha i={i} cercanas={cercanas} fotos={fotos} />
+        <CuerpoFicha i={i} cercanas={cercanas} fotos={fotos} onFotoClick={setFotoVisorUrl} />
 
         {errorCarga && (
           <p className="flex items-center gap-2 text-xs text-tinta-2" role="status">
@@ -360,6 +371,16 @@ export function FichaIncidente({ base, esCoordinador, onVolver, onVerEnMapa, onE
           </div>,
           document.body,
         )}
+
+      {fotoVisorUrl && (
+        <VisorFotoModal
+          fotoUrl={fotoVisorUrl}
+          codigo={codigoExpediente(i)}
+          distrito={i.distrito}
+          fecha={detalle?.reportesCiudadanos?.[0]?.createdAt}
+          onCerrar={() => setFotoVisorUrl(null)}
+        />
+      )}
     </>
   );
 }
